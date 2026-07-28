@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "213558226306",
+    "project_id": "transitoo-de301",
+    "storage_bucket": "transitoo-de301.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:213558226306:android:0f6ffc8f817ec373f9339b",
+        "android_client_info": {
+          "package_name": "com.example.client_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyApmU-STDhROMVNIoOQbholL-yQVgqNmYI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
