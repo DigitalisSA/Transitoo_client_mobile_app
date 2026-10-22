@@ -2,7 +2,7 @@
 // Input field: 56px height, subtle bg, 2px primary border on focus. Uses Lucide icons.
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 

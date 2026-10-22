@@ -2,7 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -76,7 +76,7 @@ class ConfirmationStep extends StatelessWidget {
                 ),
                 const Divider(height: 24),
                 SummarySection(
-                  icon: LucideIcons.mapPin,
+                  icon: LucideIcons.map_pin,
                   iconColor: AppColors.deepNavy,
                   title: 'Route',
                   value: booking.pickupLocation.isEmpty ? 'Not set' : booking.pickupLocation,
@@ -147,7 +147,7 @@ class ConfirmationStep extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(LucideIcons.checkCircle2, color: Colors.white, size: 22),
+                  const Icon(LucideIcons.circle_check, color: Colors.white, size: 22),
                   const SizedBox(width: 10),
                   Text(
                     'Confirm & Book Now',

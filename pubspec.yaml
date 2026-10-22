@@ -10,18 +10,28 @@ dependencies:
   device_info_plus: ^12.4.0
   flutter:
     sdk: flutter
-  flutter_polyline_points: ^3.1.0
+  # ═══════════════════════════════════════════════════════════
+  # FREE MAP STACK — replaces google_maps_flutter.
+  # flutter_map = OSM tiles + fully custom Flutter-widget markers;
+  # latlong2 = the LatLng type used everywhere (API-compatible with
+  # the Google LatLng for .latitude/.longitude/LatLng(lat,lng)).
+  # Same versions as the driver app (SDK ^3.7.0).
+  # ═══════════════════════════════════════════════════════════
+  flutter_map: ^8.3.0
+  latlong2: ^0.9.1
+  # REMOVED: google_maps_flutter (paid platform)
+  # REMOVED: flutter_polyline_points (decodes Google-encoded polylines;
+  #          OSRM returns GeoJSON coordinates instead)
   flutter_secure_storage: ^10.3.1
   geolocator: ^14.0.2
   google_fonts: ^6.3.2
-  google_maps_flutter: ^2.14.0
   http: ^1.6.0
   http_parser: ^4.1.2
   image_picker: ^1.2.1
   flutter_localizations:
     sdk: flutter
-  intl: ^0.19.0
-  lucide_icons: ^0.257.0
+  intl: 0.20.3
+  flutter_lucide: ^1.11.0
   provider: ^6.1.5+1
   share_plus: ^12.0.2
   shared_preferences: ^2.5.3
@@ -40,6 +50,7 @@ dev_dependencies:
   flutter_lints: ^5.0.0
 
 flutter:
+  # Keep true — the animated driver marker uses Icons.navigation (Material).
   uses-material-design: true
   assets:
    - assets/images/

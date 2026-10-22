@@ -4,13 +4,17 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
+import '../core/services/auth_service.dart';
 import '../core/services/notification_service.dart';
+import '../core/services/user_service.dart';
+import '../core/localization/app_localizations.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/widgets/main_layout.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
+import 'rental/rental_catalogue_screen.dart';
 
 class MessagesScreen extends StatefulWidget {
   const MessagesScreen({super.key});
@@ -25,9 +29,15 @@ class _MessagesScreenState extends State<MessagesScreen> {
   List<Map<String, dynamic>> _notifications = [];
   bool _isLoading = true;
 
+  // ── User data for drawer ──
+  String _userFirstName = '';
+  String? _avatarUrl;
+
   @override
   void initState() {
     super.initState();
+    _loadUserData();
+
     _historySubscription = _notificationService.historyStream.listen((history) {
       if (!mounted) return;
       setState(() {
@@ -35,7 +45,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
         _isLoading = false;
       });
     });
-    
+
     // Initial load
     setState(() {
       _notifications = _notificationService.notificationHistory;
@@ -43,38 +53,38 @@ class _MessagesScreenState extends State<MessagesScreen> {
     });
   }
 
+  Future<void> _loadUserData() async {
+    final result = await AuthService.getCurrentUser();
+    if (result['success'] == true && mounted) {
+      final user = result['data']['user'] as Map<String, dynamic>;
+      setState(() {
+        _userFirstName = user['first_name'] ?? '';
+        _avatarUrl = user['avatar_url'];
+      });
+      return;
+    }
+
+    final firstName = await UserService.getFirstName();
+    final avatar = await UserService.getAvatarUrl();
+    if (mounted) {
+      setState(() {
+        _userFirstName = firstName ?? '';
+        _avatarUrl = avatar;
+      });
+    }
+  }
+
+  String _getGreeting(AppLocalizations l) {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return l.t('home.greetingMorning');
+    if (hour < 17) return l.t('home.greetingAfternoon');
+    return l.t('home.greetingEvening');
+  }
+
   @override
   void dispose() {
     _historySubscription.cancel();
     super.dispose();
-  }
-
-  // ── Navigation ──
-
-  void _handleNavTap(BuildContext context, int index, String routeName) {
-    if (index == 1) return; // Already on messages
-
-    Widget? targetScreen;
-    switch (routeName) {
-      case '/home':
-        targetScreen = const HomeScreen();
-        break;
-      case '/profile':
-        targetScreen = const ProfileScreen();
-        break;
-    }
-
-    if (targetScreen != null) {
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          pageBuilder: (_, animation, __) => targetScreen!,
-          transitionsBuilder: (_, animation, __, child) {
-            return FadeTransition(opacity: animation, child: child);
-          },
-          transitionDuration: const Duration(milliseconds: 200),
-        ),
-      );
-    }
   }
 
   // ── Actions ──
@@ -87,30 +97,35 @@ class _MessagesScreenState extends State<MessagesScreen> {
   void _clearAll() {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Clear all?', style: AppTypography.headlineMd),
-        content: Text(
-          'This will remove all notifications from your history.',
-          style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Cancel', style: AppTypography.labelMd),
-          ),
-          TextButton(
-            onPressed: () {
-              // Clear history
-              Navigator.pop(ctx);
-            },
-            child: Text(
-              'Clear',
-              style: AppTypography.labelMd.copyWith(color: AppColors.error),
+      builder:
+          (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
             ),
+            title: Text('Clear all?', style: AppTypography.headlineMd),
+            content: Text(
+              'This will remove all notifications from your history.',
+              style: AppTypography.bodySm.copyWith(
+                color: AppColors.onSurfaceVariant,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text('Cancel', style: AppTypography.labelMd),
+              ),
+              TextButton(
+                onPressed: () {
+                  // Clear history
+                  Navigator.pop(ctx);
+                },
+                child: Text(
+                  'Clear',
+                  style: AppTypography.labelMd.copyWith(color: AppColors.error),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
     );
   }
 
@@ -118,12 +133,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final unreadCount = _notifications.where((n) => n['read'] != true).length;
 
     return MainLayout(
-      currentNavIndex: 1,
       backgroundColor: AppColors.background,
-      onNavTap: (index, route) => _handleNavTap(context, index, route),
+      // ── FIX: Pass user data so the drawer/sidebar avatar renders ──
+      drawerUserName:
+          _userFirstName.isEmpty ? l.t('home.welcome') : _userFirstName,
+      drawerGreeting: _getGreeting(l),
+      avatarUrl: _avatarUrl,
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
@@ -160,7 +179,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       IconButton(
                         onPressed: _markAllAsRead,
                         icon: const Icon(
-                          LucideIcons.checkCheck,
+                          LucideIcons.check_check,
                           size: 20,
                           color: AppColors.fleetGreen,
                         ),
@@ -169,7 +188,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       IconButton(
                         onPressed: _clearAll,
                         icon: const Icon(
-                          LucideIcons.trash2,
+                          LucideIcons.trash,
                           size: 20,
                           color: AppColors.error,
                         ),
@@ -187,20 +206,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (_notifications.isEmpty)
-              SliverFillRemaining(
-                child: _buildEmptyState(),
-              )
+              SliverFillRemaining(child: _buildEmptyState())
             else
               SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final notification = _notifications[index];
-                      return _buildNotificationCard(notification);
-                    },
-                    childCount: _notifications.length,
-                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final notification = _notifications[index];
+                    return _buildNotificationCard(notification);
+                  }, childCount: _notifications.length),
                 ),
               ),
           ],
@@ -222,7 +239,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
               shape: BoxShape.circle,
             ),
             child: const Icon(
-              LucideIcons.bellOff,
+              LucideIcons.bell_off,
               size: 32,
               color: AppColors.outline,
             ),
@@ -254,22 +271,21 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final title = notification['title']?.toString() ?? 'Notification';
     final message = notification['message']?.toString() ?? '';
     final timestamp = _formatTimestamp(notification['receivedAt']);
-    
-    // Icon based on type
+
     IconData icon = LucideIcons.bell;
     Color iconColor = AppColors.fleetGreen;
-    
+
     switch (type) {
       case 'order_accepted':
-        icon = LucideIcons.checkCircle2;
+        icon = LucideIcons.circle_check;
         iconColor = AppColors.fleetGreen;
         break;
       case 'order_cancelled':
-        icon = LucideIcons.xCircle;
+        icon = LucideIcons.circle;
         iconColor = AppColors.error;
         break;
       case 'driver_arrived':
-        icon = LucideIcons.mapPin;
+        icon = LucideIcons.map_pin;
         iconColor = AppColors.deepNavy;
         break;
     }
@@ -285,7 +301,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
         ),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
-        child: const Icon(LucideIcons.trash2, color: AppColors.error),
+        child: const Icon(LucideIcons.trash, color: AppColors.error),
       ),
       onDismissed: (_) {
         // Remove from list
@@ -294,14 +310,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
         duration: const Duration(milliseconds: 300),
         margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
-          color: isRead 
-              ? AppColors.surfaceContainerLowest 
-              : AppColors.fleetGreen.withOpacity(0.04),
+          color:
+              isRead
+                  ? AppColors.surfaceContainerLowest
+                  : AppColors.fleetGreen.withOpacity(0.04),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isRead 
-                ? AppColors.outlineVariant.withOpacity(0.3) 
-                : AppColors.fleetGreen.withOpacity(0.2),
+            color:
+                isRead
+                    ? AppColors.outlineVariant.withOpacity(0.3)
+                    : AppColors.fleetGreen.withOpacity(0.2),
             width: isRead ? 1 : 1.5,
           ),
         ),
@@ -310,7 +328,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
             if (!isRead) {
               _notificationService.markAsRead(notification['id']);
             }
-            // Navigate to order detail if applicable
           },
           borderRadius: BorderRadius.circular(16),
           child: Padding(
@@ -318,7 +335,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Status indicator
                 if (!isRead)
                   Container(
                     width: 8,
@@ -331,8 +347,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   )
                 else
                   const SizedBox(width: 20),
-                
-                // Icon
+
                 Container(
                   width: 44,
                   height: 44,
@@ -343,8 +358,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   child: Icon(icon, size: 20, color: iconColor),
                 ),
                 const SizedBox(width: 14),
-                
-                // Content
+
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -352,7 +366,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       Text(
                         title,
                         style: AppTypography.labelLg.copyWith(
-                          fontWeight: isRead ? FontWeight.w500 : FontWeight.w700,
+                          fontWeight:
+                              isRead ? FontWeight.w500 : FontWeight.w700,
                           color: AppColors.onSurface,
                         ),
                       ),

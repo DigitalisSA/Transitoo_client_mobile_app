@@ -5,6 +5,9 @@
 
 import 'dart:async';
 import 'dart:math' show max;
+import 'dart:convert';
+import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:client_app/core/services/booking_api_service.dart';
 import 'package:client_app/core/services/notification_service.dart';
 import 'package:client_app/core/services/notification_socket_service.dart';
@@ -12,7 +15,6 @@ import 'package:client_app/core/services/websocket_service.dart';
 import 'package:client_app/screens/messages_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/user_service.dart';
@@ -23,6 +25,7 @@ import '../core/widgets/map_overlay.dart';
 import '../screens/booking/models/booking_models.dart';
 import 'home/booking_sheet.dart';
 import 'profile_screen.dart';
+import 'rental/rental_catalogue_screen.dart';
 
 // ── Replace with your actual Google Maps API key ──
 const String _kGoogleApiKey = 'AIzaSyCyg4kMtbHgQusVM3Wen9j5AsYkuogayI0';
@@ -55,6 +58,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   // Driver tracking state
   LatLng? _driverPosition;
+  // Driver identity for the avatar map marker
+  String? _driverName;
+  String? _driverAvatarUrl;
+
+  // Fallback polling (ping) when socket is missed
+  Timer? _fallbackPollTimer;
 
   // Animation
   late AnimationController _headerFadeController;
@@ -66,7 +75,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _loadUserData();
     _initSockets();
     _initOrderAcceptedListener();
-
+    _restoreActiveOrder();
     _headerFadeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 400),
@@ -78,54 +87,247 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _headerFadeController.forward();
   }
 
-
   // ── NEW: Listen for driver acceptance via Socket ──
   void _initOrderAcceptedListener() {
-    _orderAcceptedSub = NotificationSocketService.instance.orderAcceptedStream.listen((data) {
+    _orderAcceptedSub = NotificationSocketService.instance.orderAcceptedStream
+        .listen((data) {
+          _onOrderAccepted(data);
+        });
+  }
+
+  Future<void> _restoreActiveOrder() async {
+    final prefs = await SharedPreferences.getInstance();
+    final activeOrderJson = prefs.getString('active_order');
+    if (activeOrderJson != null) {
+      try {
+        final Map<String, dynamic> orderData = jsonDecode(activeOrderJson);
+        final String orderId = orderData['id'];
+
+        final String status = orderData['status'] ?? '';
+        // If the order is no longer active, clear it
+        if (status == 'COMPLETED' ||
+            status == 'DELIVERED' ||
+            status == 'CANCELLED') {
+          prefs.remove('active_order');
+          return;
+        }
+
+        setState(() {
+          _orderResponse = OrderResponse(
+            id: orderId,
+            clientId: '',
+            pickupLat: (orderData['pickupLat'] as num).toDouble(),
+            pickupLng: (orderData['pickupLng'] as num).toDouble(),
+            dropoffLat: (orderData['dropoffLat'] as num).toDouble(),
+            dropoffLng: (orderData['dropoffLng'] as num).toDouble(),
+            vehicleTypeId: 0,
+            fragility: 0,
+            status: status,
+            price: 0,
+            distanceKm: 0,
+            durationMinutes: 0,
+            driverId: orderData['driverId'],
+            createdAt: '',
+            updatedAt: '',
+          );
+          _pickup = LocationPlace(
+            id:
+                'pickup_${_orderResponse!.pickupLat}_${_orderResponse!.pickupLng}',
+            name: 'Pickup Location',
+            address: 'Pickup Location',
+            latLng: LatLng(
+              _orderResponse!.pickupLat,
+              _orderResponse!.pickupLng,
+            ),
+          );
+          _delivery = LocationPlace(
+            id:
+                'delivery_${_orderResponse!.dropoffLat}_${_orderResponse!.dropoffLng}',
+            name: 'Delivery Location',
+            address: 'Delivery Location',
+            latLng: LatLng(
+              _orderResponse!.dropoffLat,
+              _orderResponse!.dropoffLng,
+            ),
+          );
+        });
+
+        _maybeUpdateRoute();
+
+        if (_orderResponse!.driverId != null &&
+            _orderResponse!.driverId!.isNotEmpty) {
+          await _handleDriverAssigned(_orderResponse!);
+        } else {
+          _startFallbackPolling(orderId);
+        }
+      } catch (e) {
+        print('[HomeScreen] Failed to restore active order: $e');
+        prefs.remove('active_order');
+      }
+    }
+  }
+
+  Future<void> _onOrderAccepted(Map<String, dynamic> data) async {
+    try {
       print('[HomeScreen] 🚗 Driver accepted order via Socket!');
-      
-      final orderId = data['orderId']?.toString() ?? data['metadata']?['orderId']?.toString();
+      print('[HomeScreen] Payload: $data');
+
+      final orderId =
+          data['orderId']?.toString() ??
+          data['metadata']?['orderId']?.toString();
+      final driverId =
+          data['driverId']?.toString() ??
+          data['metadata']?['driverId']?.toString();
+
       if (orderId == null || orderId.isEmpty) {
         print('[HomeScreen] No orderId in socket payload');
         return;
       }
 
-      // Only refresh if we have an active order with matching ID
+      // Only act if this socket belongs to our active order
       if (_orderResponse?.id == orderId) {
-        _forceRefreshOrderAndDriver(orderId);
-      }
-    });
-  }
+        _stopFallbackPolling();
 
-  Future<void> _forceRefreshOrderAndDriver(String orderId) async {
-    try {
-      // 1. Fetch fresh order details
-      final order = await BookingApiService.getOrderById(orderId);
-      print('[HomeScreen] Refreshed order: ${order.status}, driverId: ${order.driverId}');
-
-      // 2. Update order response (triggers BookingSheet didUpdateWidget)
-      setState(() => _orderResponse = order);
-
-      // 3. If driver assigned, fetch profile and location immediately
-      if (order.driverId != null) {
-        // Fetch driver profile
-        final profile = await BookingApiService.getDriverProfile(order.driverId!);
-        print('[HomeScreen] Driver profile: ${profile?.displayName}');
-
-        // Fetch driver location
-        final location = await BookingApiService.getDriverLocation(order.driverId!);
-        print('[HomeScreen] Driver location: ${location?.latitude}, ${location?.longitude}');
-
-        if (mounted) {
-          setState(() {
-            if (location != null) {
-              _driverPosition = location.latLng;
-            }
-          });
+        try {
+          // 1. Try to refresh from API first
+          final order = await BookingApiService.getOrderById(orderId);
+          print('[HomeScreen] Refreshed order from API: ${order.status}');
+          await _handleDriverAssigned(order);
+        } catch (e) {
+          // 2. API failed (likely 403) → use socket data as fallback
+          print('[HomeScreen] API refresh failed ($e). Using socket fallback.');
+          if (_orderResponse != null && mounted) {
+            final updatedOrder = _orderResponse!.copyWith(
+              status: 'DRIVER_ASSIGNED',
+              driverId: driverId,
+            );
+            await _handleDriverAssigned(updatedOrder);
+          }
         }
       }
+    } catch (e, stack) {
+      print('[HomeScreen] Error in order accepted handler: $e');
+      print(stack);
+    }
+  }
+
+  // ── NEW: Fallback polling (ping) every 8s ──
+  void _startFallbackPolling(String orderId) {
+    _stopFallbackPolling();
+    print('[HomeScreen] ▶ Fallback polling started for order: $orderId');
+
+    _fallbackPollTimer = Timer.periodic(const Duration(seconds: 8), (_) async {
+      if (!mounted || _orderResponse == null) {
+        _stopFallbackPolling();
+        return;
+      }
+      if (_orderResponse?.driverId != null ||
+          _orderResponse?.status == 'DRIVER_ASSIGNED') {
+        _stopFallbackPolling();
+        return;
+      }
+      await _pollOrderForDriverAssignment(orderId);
+    });
+
+    // Immediate first poll
+    Future.delayed(Duration.zero, () => _pollOrderForDriverAssignment(orderId));
+  }
+
+  void _stopFallbackPolling() {
+    if (_fallbackPollTimer != null) {
+      print('[HomeScreen] ⏹ Fallback polling stopped');
+      _fallbackPollTimer?.cancel();
+      _fallbackPollTimer = null;
+    }
+  }
+
+  Future<void> _pollOrderForDriverAssignment(String orderId) async {
+    try {
+      final order = await BookingApiService.getOrderById(orderId);
+      print(
+        '[HomeScreen] Fallback poll — status: ${order.status}, driverId: ${order.driverId}',
+      );
+
+      // Clear if order is finished
+      if (order.status == 'COMPLETED' ||
+          order.status == 'DELIVERED' ||
+          order.status == 'CANCELLED') {
+        _stopFallbackPolling();
+        SharedPreferences.getInstance().then(
+          (prefs) => prefs.remove('active_order'),
+        );
+        if (mounted) _onReset();
+        return;
+      }
+
+      if ((order.status == 'DRIVER_ASSIGNED' || order.driverId != null) &&
+          order.driverId != null) {
+        _stopFallbackPolling();
+        await _handleDriverAssigned(order);
+      }
+    } on BookingApiException catch (e) {
+      if (e.statusCode == 403) {
+        print(
+          '[HomeScreen] Fallback poll — 403 Forbidden (client token may not read assigned order). Retrying...',
+        );
+      } else {
+        print('[HomeScreen] Fallback poll — API error: ${e.userMessage}');
+      }
     } catch (e) {
-      print('[HomeScreen] Force refresh error: $e');
+      print('[HomeScreen] Fallback poll error: $e');
+    }
+  }
+
+  // ── NEW: Centralized driver assignment handler ──
+  Future<void> _handleDriverAssigned(OrderResponse order) async {
+    if (order.driverId == null) return;
+    print('[HomeScreen] Handling driver assigned: ${order.driverId}');
+    DriverProfile? profile;
+    try {
+      profile = await BookingApiService.getDriverProfile(order.driverId!);
+      print('[HomeScreen] Driver profile: ${profile?.displayName}');
+    } catch (e) {
+      print('[HomeScreen] Failed to load driver profile: $e');
+    }
+    DriverLocation? location;
+    try {
+      location = await BookingApiService.getDriverLocation(order.driverId!);
+      print(
+        '[HomeScreen] Driver location: ${location?.latitude}, ${location?.longitude}',
+      );
+    } catch (e) {
+      print('[HomeScreen] Failed to load driver location: $e');
+    }
+    if (mounted) {
+      setState(() {
+        _orderResponse = order;
+        if (location != null) {
+          _driverPosition = location.latLng;
+        }
+        // ── 4b: driver identity for the avatar map marker ──
+        _driverName = profile?.displayName;
+        // FREE deterministic avatar (DiceBear — open-source, no API key,
+        // stable per driver). Replace with your backend's real driver
+        // photo URL once the profile exposes one.
+        _driverAvatarUrl =
+            'https://api.dicebear.com/9.x/adventurer/png?seed=${order.driverId}';
+      });
+
+      // Update saved state to ensure it persists across navigation
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.setString(
+          'active_order',
+          jsonEncode({
+            'id': order.id,
+            'pickupLat': order.pickupLat,
+            'pickupLng': order.pickupLng,
+            'dropoffLat': order.dropoffLat,
+            'dropoffLng': order.dropoffLng,
+            'status': order.status,
+            'driverId': order.driverId,
+          }),
+        );
+      });
     }
   }
 
@@ -137,10 +339,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       await NotificationService.instance.initialize();
       print('[HomeScreen] ✅ Notification service (TNOT) connected');
 
-      _notificationSub = NotificationService.instance.historyStream.listen((history) {
+      _notificationSub = NotificationService.instance.historyStream.listen((
+        history,
+      ) {
         if (!mounted) return;
         setState(() {
-          _unreadNotificationCount = history.where((n) => n['read'] != true).length;
+          _unreadNotificationCount =
+              history.where((n) => n['read'] != true).length;
         });
       });
     } catch (e) {
@@ -252,9 +457,30 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   void _onOrderResponse(OrderResponse? response) {
     setState(() => _orderResponse = response);
-    // If driver is assigned but no position yet, use pickup as fallback
-    if (response?.driverId != null && _driverPosition == null) {
-      // Don't set fallback — wait for real location from polling
+    if (response != null) {
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.setString(
+          'active_order',
+          jsonEncode({
+            'id': response.id,
+            'pickupLat': response.pickupLat,
+            'pickupLng': response.pickupLng,
+            'dropoffLat': response.dropoffLat,
+            'dropoffLng': response.dropoffLng,
+            'status': response.status,
+            'driverId': response.driverId,
+          }),
+        );
+      });
+      if (response.driverId == null && response.status != 'DRIVER_ASSIGNED') {
+        _startFallbackPolling(response.id);
+      } else {
+        _stopFallbackPolling();
+      }
+    } else {
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.remove('active_order');
+      });
     }
   }
 
@@ -277,6 +503,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   void _onReset() {
     HapticFeedback.lightImpact();
+    _stopFallbackPolling();
     setState(() {
       _pickup = null;
       _delivery = null;
@@ -287,58 +514,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       _routePoints = [];
       _showUserLocationOnMap = false;
       _driverPosition = null;
+      _driverName = null; // ← 4c ADD
+      _driverAvatarUrl = null; // ← 4c ADD
+    });
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.remove('active_order');
     });
   }
 
-  // ── Navigation ──
 
-  void _handleNavTap(BuildContext context, int index, String routeName) {
-    if (index == 0) return;
-
-    Widget? targetScreen;
-    switch (routeName) {
-      case '/home':
-        targetScreen = const HomeScreen();
-        break;
-      case '/messages':
-        targetScreen = const MessagesScreen(); 
-        break;
-      case '/profile':
-        targetScreen = const ProfileScreen();
-        break;
-    }
-
-    if (targetScreen != null) {
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          pageBuilder: (_, animation, __) => targetScreen!,
-          transitionsBuilder: (_, animation, __, child) {
-            return FadeTransition(opacity: animation, child: child);
-          },
-          transitionDuration: const Duration(milliseconds: 200),
-        ),
-      );
-    }
-  }
-
-  void _showComingSoon(String translationKey) {
-    final l = AppLocalizations.of(context);
-    final featureName = l.t(translationKey);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$featureName ${l.t('common.comingSoon')}'),
-        backgroundColor: AppColors.deepNavy,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
-  }
 
   @override
   void dispose() {
     _headerFadeController.dispose();
     _notificationSub?.cancel();
     _orderAcceptedSub?.cancel();
+    _stopFallbackPolling();
     super.dispose();
   }
 
@@ -346,12 +537,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return MainLayout(
-      currentNavIndex: 0,
       backgroundColor: AppColors.background,
-      drawerUserName: _userFirstName.isEmpty ? l.t('home.welcome') : _userFirstName,
+      drawerUserName:
+          _userFirstName.isEmpty ? l.t('home.welcome') : _userFirstName,
       drawerGreeting: _getGreeting(l),
       avatarUrl: _avatarUrl,
-      onNavTap: (index, route) => _handleNavTap(context, index, route),
       body: Stack(
         children: [
           Positioned.fill(
@@ -365,6 +555,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       ? _routePoints
                       : null,
               driverPosition: _driverPosition,
+              driverName: _driverName, // ← 4c ADD
+              driverAvatarUrl: _driverAvatarUrl, // ← 4c ADD
               showUserLocation: _showUserLocationOnMap,
             ),
           ),

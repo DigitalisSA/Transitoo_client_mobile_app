@@ -12,7 +12,6 @@ import '../constants/api_constants.dart';
 import 'app_lifecycle_service.dart';
 import 'notification_socket_service.dart';
 import 'secure_storage_service.dart';
-import 'user_service.dart';
 
 class NotificationService {
   NotificationService._();

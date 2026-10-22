@@ -1,7 +1,7 @@
 // lib/screens/booking/models/booking_models.dart
 
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 
 class Vehicle {
   final String id;
@@ -210,6 +210,43 @@ class OrderResponse {
     required this.updatedAt,
   });
 
+  /// ── copyWith: allows local update when socket beats the REST API ──
+  OrderResponse copyWith({
+    String? id,
+    String? clientId,
+    double? pickupLat,
+    double? pickupLng,
+    double? dropoffLat,
+    double? dropoffLng,
+    int? vehicleTypeId,
+    int? fragility,
+    String? status,
+    double? price,
+    double? distanceKm,
+    double? durationMinutes,
+    String? driverId,
+    String? createdAt,
+    String? updatedAt,
+  }) {
+    return OrderResponse(
+      id: id ?? this.id,
+      clientId: clientId ?? this.clientId,
+      pickupLat: pickupLat ?? this.pickupLat,
+      pickupLng: pickupLng ?? this.pickupLng,
+      dropoffLat: dropoffLat ?? this.dropoffLat,
+      dropoffLng: dropoffLng ?? this.dropoffLng,
+      vehicleTypeId: vehicleTypeId ?? this.vehicleTypeId,
+      fragility: fragility ?? this.fragility,
+      status: status ?? this.status,
+      price: price ?? this.price,
+      distanceKm: distanceKm ?? this.distanceKm,
+      durationMinutes: durationMinutes ?? this.durationMinutes,
+      driverId: driverId ?? this.driverId,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
   // ── Safe numeric parser — handles both num and String ──
   static double _parseDouble(dynamic v) {
     if (v == null) return 0;
@@ -300,6 +337,36 @@ class DriverProfile {
       email: json['email'] as String?,
       avatarUrl: json['avatar_url'] as String?,
       status: json['status'] as String? ?? 'unknown',
+    );
+  }
+}
+
+// ── Cancellation Reason Model (TOS /cancellation-reasons) ──
+class CancellationReason {
+  final String id;
+  final String code;
+  final String label;
+  final String actor;
+  final String type;
+  final bool isActive;
+
+  CancellationReason({
+    required this.id,
+    required this.code,
+    required this.label,
+    required this.actor,
+    required this.type,
+    this.isActive = true,
+  });
+
+  factory CancellationReason.fromJson(Map<String, dynamic> json) {
+    return CancellationReason(
+      id: json['id']?.toString() ?? '',
+      code: json['code']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      actor: json['actor']?.toString() ?? '',
+      type: json['type']?.toString() ?? '',
+      isActive: json['isActive'] == true,
     );
   }
 }

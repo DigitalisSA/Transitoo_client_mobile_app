@@ -1,13 +1,14 @@
 // lib/screens/otp_verification_screen.dart
 // WhatsApp-style 6-digit OTP. Auto-advance, shake on error, countdown timer.
-// FIXED: Responsive OTP boxes + scrollable layout to prevent overflow.
+// UPDATED: Handles both Email and Phone verification flows seamlessly.
+// FIXED: Professional backspace handling for empty fields and paste support.
 
 import 'dart:async';
 import 'package:client_app/core/services/notification_service.dart';
 import 'package:client_app/core/services/websocket_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/auth_service.dart';
 import '../core/theme/app_colors.dart';
@@ -17,15 +18,17 @@ import 'home_screen.dart';
 import 'profile_setup_screen.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
-  final String phone;
+  final String? phone;
+  final String? email;
   final String countryCode;
-  final String rawNumber;
+  final String rawIdentifier; // Holds either the raw phone number or the email
 
   const OtpVerificationScreen({
     super.key,
-    required this.phone,
-    required this.countryCode,
-    required this.rawNumber,
+    this.phone,
+    this.email,
+    this.countryCode = '',
+    required this.rawIdentifier,
   });
 
   @override
@@ -34,11 +37,8 @@ class OtpVerificationScreen extends StatefulWidget {
 
 class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     with SingleTickerProviderStateMixin {
-  final List<TextEditingController> _controllers = List.generate(
-    6,
-    (_) => TextEditingController(),
-  );
-  final List<FocusNode> _focusNodes = List.generate(6, (_) => FocusNode());
+  late final List<TextEditingController> _controllers;
+  late final List<FocusNode> _focusNodes;
 
   int _secondsRemaining = 60;
   Timer? _timer;
@@ -48,9 +48,40 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
   late AnimationController _shakeController;
   late Animation<double> _shakeAnimation;
 
+  bool get _isEmail => widget.email != null;
+
   @override
   void initState() {
     super.initState();
+    
+    // Initialize controllers
+    _controllers = List.generate(6, (_) => TextEditingController());
+    
+    // Initialize focus nodes with professional backspace handling
+    _focusNodes = List.generate(
+      6,
+      (index) => FocusNode(onKeyEvent: (node, event) {
+        if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.backspace) {
+          if (_controllers[index].text.isEmpty) {
+            // Field is empty: clear previous field and move focus to it
+            if (index > 0) {
+              _controllers[index - 1].clear();
+              _focusNodes[index - 1].requestFocus();
+              return KeyEventResult.handled;
+            }
+          } else {
+            // Field has a value: clear it and move focus to the previous field
+            _controllers[index].clear();
+            if (index > 0) {
+              _focusNodes[index - 1].requestFocus();
+            }
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      }),
+    );
+
     _startTimer();
     _shakeController = AnimationController(
       vsync: this,
@@ -59,8 +90,11 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     _shakeAnimation = Tween<double>(begin: 0, end: 1).animate(
       CurvedAnimation(parent: _shakeController, curve: Curves.easeInOut),
     );
+    
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNodes[0].requestFocus();
+      if (mounted) {
+        _focusNodes[0].requestFocus();
+      }
     });
   }
 
@@ -97,6 +131,27 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
   String get _otp => _controllers.map((c) => c.text).join();
 
   void _onDigitChanged(int index, String value) {
+    // Handle paste or fast-typing events dynamically
+    if (value.length > 1) {
+      final digits = value.replaceAll(RegExp(r'[^0-9]'), '').split('');
+      for (int i = 0; i < 6; i++) {
+        if (i < digits.length) {
+          _controllers[i].text = digits[i];
+        } else {
+          _controllers[i].clear();
+        }
+      }
+      
+      if (digits.length >= 6) {
+        _focusNodes[5].unfocus();
+        _handleVerify();
+      } else {
+        _focusNodes[digits.length].requestFocus();
+      }
+      return;
+    }
+
+    // Handle single digit entry
     if (value.length == 1) {
       HapticFeedback.lightImpact();
       if (index < 5) {
@@ -105,8 +160,6 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
         _focusNodes[index].unfocus();
         _handleVerify();
       }
-    } else if (value.isEmpty && index > 0) {
-      _focusNodes[index - 1].requestFocus();
     }
   }
 
@@ -120,7 +173,11 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     }
 
     setState(() => _isLoading = true);
-    final result = await AuthService.verifyOtp(phone: widget.phone, otp: otp);
+    final result = await AuthService.verifyOtp(
+      phone: widget.phone,
+      email: widget.email,
+      otp: otp,
+    );
     setState(() => _isLoading = false);
 
     if (!mounted) return;
@@ -128,13 +185,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     if (result['success'] == true) {
       final isNewUser = result['isNewUser'] == true;
      
-      // ── CONNECT BOTH SOCKETS ──
       try {
-        // Client socket (TCS) — for ride tracking
         await WebSocketService.connect();
         print('[OTP] ✅ Client socket (TCS) connected');
 
-        // Notification socket (TNOT) — for order acceptance alerts
         await NotificationService.instance.initialize();
         print('[OTP] ✅ Notification service (TNOT) connected');
       } catch (e) {
@@ -170,7 +224,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     final l = AppLocalizations.of(context);
     if (!_canResend) return;
     setState(() => _isLoading = true);
-    final result = await AuthService.resendOtp(phone: widget.phone);
+    final result = await AuthService.resendOtp(
+      phone: widget.phone,
+      email: widget.email,
+    );
     setState(() => _isLoading = false);
 
     if (!mounted) return;
@@ -203,7 +260,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(LucideIcons.arrowLeft, color: AppColors.onSurface),
+          icon: const Icon(LucideIcons.arrow_left, color: AppColors.onSurface),
           onPressed: () => Navigator.of(context).pop(),
         ),
       ),
@@ -219,10 +276,12 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                   children: [
                     const SizedBox(height: 16),
                     Text(
-                      l.t('auth.otpTitle', {
-                        'countryCode': widget.countryCode,
-                        'number': widget.rawNumber,
-                      }),
+                      _isEmail
+                          ? 'Enter the 6-digit code sent to\n${widget.rawIdentifier}'
+                          : l.t('auth.otpTitle', {
+                              'countryCode': widget.countryCode,
+                              'number': widget.rawIdentifier,
+                            }),
                       textAlign: TextAlign.center,
                       style: AppTypography.headlineLgMobile.copyWith(
                         fontSize: 20,
@@ -230,7 +289,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      l.t('auth.otpSubtitle'),
+                      _isEmail 
+                        ? 'We\'ll verify your email address to get you started.'
+                        : l.t('auth.otpSubtitle'),
                       textAlign: TextAlign.center,
                       style: AppTypography.bodySm.copyWith(
                         color: AppColors.onSurfaceVariant,
@@ -241,12 +302,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                     AnimatedBuilder(
                       animation: _shakeAnimation,
                       builder: (context, child) {
-                        final dx =
-                            12 *
-                            (0.5 - _shakeAnimation.value) *
-                            (_shakeAnimation.status == AnimationStatus.forward
-                                ? 1
-                                : 0);
+                        final dx = 12 * (0.5 - _shakeAnimation.value) * 
+                            (_shakeAnimation.status == AnimationStatus.forward ? 1 : 0);
 
                         return Transform.translate(
                           offset: Offset(dx, 0),
@@ -257,9 +314,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                         children: List.generate(6, (index) {
                           return Expanded(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
                               child: AspectRatio(
                                 aspectRatio: 0.78,
                                 child: TextField(
@@ -267,7 +322,6 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                                   focusNode: _focusNodes[index],
                                   keyboardType: TextInputType.number,
                                   textAlign: TextAlign.center,
-                                  maxLength: 1,
                                   textAlignVertical: TextAlignVertical.center,
                                   style: AppTypography.headlineMd.copyWith(
                                     color: AppColors.onSurface,
@@ -304,8 +358,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                                       ),
                                     ),
                                   ),
-                                  onChanged:
-                                      (value) => _onDigitChanged(index, value),
+                                  onChanged: (value) => _onDigitChanged(index, value),
                                 ),
                               ),
                             ),
@@ -326,12 +379,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                                   'seconds': _secondsRemaining.toString().padLeft(2, '0'),
                                 }),
                           style: AppTypography.bodySm.copyWith(
-                            color:
-                                _canResend
-                                    ? AppColors.fleetGreen
-                                    : AppColors.outline,
-                            fontWeight:
-                                _canResend ? FontWeight.w700 : FontWeight.w400,
+                            color: _canResend ? AppColors.fleetGreen : AppColors.outline,
+                            fontWeight: _canResend ? FontWeight.w700 : FontWeight.w400,
                           ),
                         ),
                       ),

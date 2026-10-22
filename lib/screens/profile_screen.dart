@@ -8,7 +8,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../core/localization/translations.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/order_service.dart'; // ✅ CHANGED — added
@@ -16,9 +16,6 @@ import '../core/services/user_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/widgets/main_layout.dart';
-import 'booking/booking_screen.dart';
-import 'home_screen.dart';
-import 'messages_screen.dart'; // ← ADDED
 import 'phone_number_screen.dart';
 
 // ─── Models ─────────────────────────────────────────────────────────────
@@ -88,7 +85,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ── Stats (real data from orders API) ──
   BookingStats _bookingStats = BookingStats.empty; // ✅ CHANGED
   bool _isLoadingStats = true; // ✅ CHANGED
-
 
   // ── UI State ──
   bool _isLoading = true;
@@ -231,35 +227,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     return parts.isEmpty ? _getProfile('client') : parts.join(' ');
   }
 
-  // ─── Navigation ─────────────────────────────────────────────────────────
-
-  void _handleNavTap(BuildContext context, int index, String routeName) {
-    if (index == 2) return; // ← CHANGED: was 4, now 2 to match 3-item nav
-
-    Widget? targetScreen;
-    switch (routeName) {
-      case '/home':
-        targetScreen = const HomeScreen();
-        break;
-      case '/messages': // ← CHANGED: now navigates instead of Coming Soon
-        targetScreen = const MessagesScreen();
-        break;
-      case '/profile':
-        return;
-    }
-
-    if (targetScreen != null) {
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          pageBuilder: (_, animation, __) => targetScreen!,
-          transitionsBuilder: (_, animation, __, child) {
-            return FadeTransition(opacity: animation, child: child);
-          },
-          transitionDuration: const Duration(milliseconds: 200),
-        ),
-      );
-    }
-  }
 
   void _showComingSoon(String feature) {
     HapticFeedback.lightImpact();
@@ -282,10 +249,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => _AvatarSourceSheet(
-        tProfile: _tProfile,
-        tCommon: _tCommon,
-      ),
+      builder:
+          (context) =>
+              _AvatarSourceSheet(tProfile: _tProfile, tCommon: _tCommon),
     );
 
     if (source == null) return;
@@ -317,7 +283,10 @@ class _ProfileScreenState extends State<ProfileScreen>
       setState(() => _avatarUrl = result['data']?['user']?['avatar_url']);
       _showSnackBar(_getProfile('avatarUpdated'), isError: false);
     } else {
-      _showSnackBar(result['message'] ?? _getProfile('uploadFailed'), isError: true);
+      _showSnackBar(
+        result['message'] ?? _getProfile('uploadFailed'),
+        isError: true,
+      );
     }
   }
 
@@ -408,53 +377,58 @@ class _ProfileScreenState extends State<ProfileScreen>
                       const SizedBox(height: 12),
                       _buildEditField(_getProfile('bio'), bioCtrl, maxLines: 3),
                       const SizedBox(height: 12),
-                      _buildEditField(_getProfile('businessName'), businessCtrl),
+                      _buildEditField(
+                        _getProfile('businessName'),
+                        businessCtrl,
+                      ),
                       const SizedBox(height: 28),
                       SizedBox(
                         width: double.infinity,
                         height: 56,
                         child: ElevatedButton(
-                          onPressed: _isSaving
-                              ? null
-                              : () async {
-                                  setModalState(() => _isSaving = true);
-                                  final fields = <String, String>{
-                                    'first_name': firstNameCtrl.text.trim(),
-                                    'last_name': lastNameCtrl.text.trim(),
-                                    'username': usernameCtrl.text.trim(),
-                                    if (emailCtrl.text.trim().isNotEmpty)
-                                      'email': emailCtrl.text.trim(),
-                                    if (phoneCtrl.text.trim().isNotEmpty)
-                                      'phone': phoneCtrl.text.trim(),
-                                    if (locationCtrl.text.trim().isNotEmpty)
-                                      'location': locationCtrl.text.trim(),
-                                    if (bioCtrl.text.trim().isNotEmpty)
-                                      'bio': bioCtrl.text.trim(),
-                                    if (businessCtrl.text.trim().isNotEmpty)
-                                      'account_type': 'Business',
-                                  };
+                          onPressed:
+                              _isSaving
+                                  ? null
+                                  : () async {
+                                    setModalState(() => _isSaving = true);
+                                    final fields = <String, String>{
+                                      'first_name': firstNameCtrl.text.trim(),
+                                      'last_name': lastNameCtrl.text.trim(),
+                                      'username': usernameCtrl.text.trim(),
+                                      if (emailCtrl.text.trim().isNotEmpty)
+                                        'email': emailCtrl.text.trim(),
+                                      if (phoneCtrl.text.trim().isNotEmpty)
+                                        'phone': phoneCtrl.text.trim(),
+                                      if (locationCtrl.text.trim().isNotEmpty)
+                                        'location': locationCtrl.text.trim(),
+                                      if (bioCtrl.text.trim().isNotEmpty)
+                                        'bio': bioCtrl.text.trim(),
+                                      if (businessCtrl.text.trim().isNotEmpty)
+                                        'account_type': 'Business',
+                                    };
 
-                                  final result =
-                                      await AuthService.updateProfileWithAvatar(
-                                    fields: fields,
-                                  );
+                                    final result =
+                                        await AuthService.updateProfileWithAvatar(
+                                          fields: fields,
+                                        );
 
-                                  setModalState(() => _isSaving = false);
+                                    setModalState(() => _isSaving = false);
 
-                                  if (result['success'] == true) {
-                                    Navigator.pop(context);
-                                    await _loadUserData();
-                                    _showSnackBar(
-                                      _getProfile('profileUpdated'),
-                                      isError: false,
-                                    );
-                                  } else {
-                                    _showSnackBar(
-                                      result['message'] ?? _getProfile('updateFailed'),
-                                      isError: true,
-                                    );
-                                  }
-                                },
+                                    if (result['success'] == true) {
+                                      Navigator.pop(context);
+                                      await _loadUserData();
+                                      _showSnackBar(
+                                        _getProfile('profileUpdated'),
+                                        isError: false,
+                                      );
+                                    } else {
+                                      _showSnackBar(
+                                        result['message'] ??
+                                            _getProfile('updateFailed'),
+                                        isError: true,
+                                      );
+                                    }
+                                  },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.fleetGreen,
                             foregroundColor: Colors.white,
@@ -463,23 +437,24 @@ class _ProfileScreenState extends State<ProfileScreen>
                               borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                          child: _isSaving
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                    color: Colors.white,
+                          child:
+                              _isSaving
+                                  ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                  : Text(
+                                    _getProfile('saveChanges'),
+                                    style: AppTypography.labelLg.copyWith(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                )
-                              : Text(
-                                  _getProfile('saveChanges'),
-                                  style: AppTypography.labelLg.copyWith(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
                         ),
                       ),
                     ],
@@ -540,42 +515,43 @@ class _ProfileScreenState extends State<ProfileScreen>
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
-        title: Text(
-          _getProfile('signOutTitle'),
-          style: AppTypography.headlineMd.copyWith(fontSize: 20),
-        ),
-        content: Text(
-          _getProfile('signOutConfirm'),
-          style: AppTypography.bodyMd,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(
-              _getCommon('cancel'),
-              style: AppTypography.labelLg.copyWith(
-                color: AppColors.outline,
-              ),
+      builder:
+          (context) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
             ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
+            title: Text(
+              _getProfile('signOutTitle'),
+              style: AppTypography.headlineMd.copyWith(fontSize: 20),
             ),
-            child: Text(_getProfile('signOut')),
+            content: Text(
+              _getProfile('signOutConfirm'),
+              style: AppTypography.bodyMd,
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(
+                  _getCommon('cancel'),
+                  style: AppTypography.labelLg.copyWith(
+                    color: AppColors.outline,
+                  ),
+                ),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.error,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: Text(_getProfile('signOut')),
+              ),
+            ],
           ),
-        ],
-      ),
     );
 
     if (confirmed == true) {
@@ -632,15 +608,15 @@ class _ProfileScreenState extends State<ProfileScreen>
     _tNav = _t['navigation'] as Map<String, dynamic>? ?? {};
 
     return MainLayout(
-      currentNavIndex: 2, // ← CHANGED: was 4, now 2 to match 3-item nav
       backgroundColor: AppColors.background,
-      onNavTap: (index, routeName) => _handleNavTap(context, index, routeName),
       showTopBar: true,
       showTopBarAvatar: false, // ← ADDED: hides avatar on top bar only
       title: _getProfile('title'),
       drawerUserName: _fullName,
       drawerGreeting:
-          _isVerified ? _getProfile('verifiedClientShort') : _getProfile('clientProfile'),
+          _isVerified
+              ? _getProfile('verifiedClientShort')
+              : _getProfile('clientProfile'),
       avatarUrl: _avatarUrl,
       actions: const [], // ← CHANGED: removed notification bell
       body: _isLoading ? _buildSkeleton() : _buildContent(),
@@ -697,56 +673,57 @@ class _ProfileScreenState extends State<ProfileScreen>
                   horizontal: isWide ? 32 : 20,
                   vertical: 16,
                 ),
-                child: isWide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            flex: 2,
-                            child: Column(
-                              children: [
-                                _buildHeroCard(),
-                                const SizedBox(height: 20),
-                                _buildBookingStats(), // ✅ CHANGED — real data
-                              ],
+                child:
+                    isWide
+                        ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: Column(
+                                children: [
+                                  _buildHeroCard(),
+                                  const SizedBox(height: 20),
+                                  _buildBookingStats(), // ✅ CHANGED — real data
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            flex: 3,
-                            child: Column(
-                              children: [
-                                _buildAccountSection(),
-                                const SizedBox(height: 20),
-                                _buildSecuritySection(),
-                                const SizedBox(height: 20),
-                                _buildRecentOrders(), // ✅ CHANGED — new section
-                                const SizedBox(height: 20),
-                                _buildSupportSection(),
-                                const SizedBox(height: 24),
-                                _buildLogoutButton(),
-                                const SizedBox(height: 32),
-                              ],
+                            const SizedBox(width: 24),
+                            Expanded(
+                              flex: 3,
+                              child: Column(
+                                children: [
+                                  _buildAccountSection(),
+                                  const SizedBox(height: 20),
+                                  _buildSecuritySection(),
+                                  const SizedBox(height: 20),
+                                  _buildRecentOrders(), // ✅ CHANGED — new section
+                                  const SizedBox(height: 20),
+                                  _buildSupportSection(),
+                                  const SizedBox(height: 24),
+                                  _buildLogoutButton(),
+                                  const SizedBox(height: 32),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          _buildHeroCard(),
-                          const SizedBox(height: 20),
-                          _buildBookingStats(), // ✅ CHANGED — real data
-                          const SizedBox(height: 20),
-                          _buildAccountSection(),
-                          const SizedBox(height: 20),
-                          _buildRecentOrders(), // ✅ CHANGED — new section
-                          const SizedBox(height: 20),
-                          _buildSupportSection(),
-                          const SizedBox(height: 24),
-                          _buildLogoutButton(),
-                          const SizedBox(height: 32),
-                        ],
-                      ),
+                          ],
+                        )
+                        : Column(
+                          children: [
+                            _buildHeroCard(),
+                            const SizedBox(height: 20),
+                            _buildBookingStats(), // ✅ CHANGED — real data
+                            const SizedBox(height: 20),
+                            _buildAccountSection(),
+                            const SizedBox(height: 20),
+                            _buildRecentOrders(), // ✅ CHANGED — new section
+                            const SizedBox(height: 20),
+                            _buildSupportSection(),
+                            const SizedBox(height: 24),
+                            _buildLogoutButton(),
+                            const SizedBox(height: 32),
+                          ],
+                        ),
               );
             },
           ),
@@ -809,25 +786,30 @@ class _ProfileScreenState extends State<ProfileScreen>
                     ],
                   ),
                   child: ClipOval(
-                    child: _isUploadingAvatar
-                        ? Container(
-                            color: AppColors.surfaceContainerHigh,
-                            child: const Center(
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2.5,
+                    child:
+                        _isUploadingAvatar
+                            ? Container(
+                              color: AppColors.surfaceContainerHigh,
+                              child: const Center(
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2.5,
+                                ),
                               ),
+                            )
+                            : Image(
+                              image:
+                                  _avatarUrl != null && _avatarUrl!.isNotEmpty
+                                      ? NetworkImage(_avatarUrl!)
+                                      : const AssetImage(_defaultAvatar)
+                                          as ImageProvider,
+                              fit: BoxFit.cover,
+                              errorBuilder:
+                                  (_, __, ___) => Image.asset(
+                                    _defaultAvatar,
+                                    fit: BoxFit.cover,
+                                  ),
                             ),
-                          )
-                        : Image(
-                            image: _avatarUrl != null && _avatarUrl!.isNotEmpty
-                                ? NetworkImage(_avatarUrl!)
-                                : const AssetImage(_defaultAvatar)
-                                    as ImageProvider,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) =>
-                                Image.asset(_defaultAvatar, fit: BoxFit.cover),
-                          ),
                   ),
                 ),
                 GestureDetector(
@@ -890,9 +872,12 @@ class _ProfileScreenState extends State<ProfileScreen>
               spacing: 12,
               runSpacing: 8,
               children: [
-                if (_email.isNotEmpty) _buildContactChip(LucideIcons.mail, _email),
-                if (_phone.isNotEmpty) _buildContactChip(LucideIcons.phone, _phone),
-                if (_location.isNotEmpty) _buildContactChip(LucideIcons.mapPin, _location),
+                if (_email.isNotEmpty)
+                  _buildContactChip(LucideIcons.mail, _email),
+                if (_phone.isNotEmpty)
+                  _buildContactChip(LucideIcons.phone, _phone),
+                if (_location.isNotEmpty)
+                  _buildContactChip(LucideIcons.map_pin, _location),
               ],
             ),
           ],
@@ -914,11 +899,15 @@ class _ProfileScreenState extends State<ProfileScreen>
         children: [
           Icon(icon, size: 14, color: Colors.white.withOpacity(0.8)),
           const SizedBox(width: 8),
-          Text(
-            text,
-            style: AppTypography.labelMd.copyWith(
-              color: Colors.white.withOpacity(0.9),
-              fontSize: 12,
+          Flexible(
+            child: Text(
+              text,
+              style: AppTypography.labelMd.copyWith(
+                color: Colors.white.withOpacity(0.9),
+                fontSize: 12,
+              ),
+              maxLines: 1, // ✅ ADD maxLines
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
@@ -963,45 +952,42 @@ class _ProfileScreenState extends State<ProfileScreen>
                   _getProfile('bookingSummary'),
                   style: AppTypography.headlineMd.copyWith(fontSize: 18),
                 ),
-                if (!_isLoadingStats && _bookingStats.total > 0)
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      _loadBookingStats(); // Pull-to-refresh stats
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.fleetGreen.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _formatPrice(_bookingStats.totalSpent),
-                            style: AppTypography.labelMd.copyWith(
-                              color: AppColors.fleetGreen,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                // if (!_isLoadingStats && _bookingStats.total > 0)
+                //   GestureDetector(
+                //     onTap: () {
+                //       HapticFeedback.lightImpact();
+                //       _loadBookingStats(); // Pull-to-refresh stats
+                //     },
+                //     child: Container(
+                //       padding: const EdgeInsets.symmetric(
+                //         horizontal: 12,
+                //         vertical: 6,
+                //       ),
+                //       decoration: BoxDecoration(
+                //         color: AppColors.fleetGreen.withOpacity(0.1),
+                //         borderRadius: BorderRadius.circular(20),
+                //       ),
+                //       child: Row(
+                //         mainAxisSize: MainAxisSize.min,
+                //         children: [
+                //           Text(
+                //             _formatPrice(_bookingStats.totalSpent),
+                //             style: AppTypography.labelMd.copyWith(
+                //               color: AppColors.fleetGreen,
+                //               fontWeight: FontWeight.w700,
+                //               fontSize: 11,
+                //             ),
+                //           ),
+                //         ],
+                //       ),
+                //     ),
+                //   ),
               ],
             ),
             const SizedBox(height: 20),
 
             // Stats grid — shows skeleton while loading
-            if (_isLoadingStats)
-              _buildStatsSkeleton()
-            else
-              _buildStatsGrid(),
+            if (_isLoadingStats) _buildStatsSkeleton() else _buildStatsGrid(),
           ],
         ),
       ),
@@ -1065,7 +1051,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             color: AppColors.deepNavy,
           ),
           _buildStatItem(
-            icon: LucideIcons.checkCircle2,
+            icon: LucideIcons.circle_check,
             value: '${_bookingStats.completed}',
             label: _getProfile('completedCount'),
             color: AppColors.fleetGreen,
@@ -1077,7 +1063,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             color: AppColors.navOrange,
           ),
           _buildStatItem(
-            icon: LucideIcons.xCircle,
+            icon: LucideIcons.circle,
             value: '${_bookingStats.cancelled}',
             label: _getProfile('cancelledCount'),
             color: AppColors.error,
@@ -1087,9 +1073,19 @@ class _ProfileScreenState extends State<ProfileScreen>
         if (isNarrow) {
           return Column(
             children: [
-              Row(children: [Expanded(child: stats[0]), Expanded(child: stats[1])]),
+              Row(
+                children: [
+                  Expanded(child: stats[0]),
+                  Expanded(child: stats[1]),
+                ],
+              ),
               const SizedBox(height: 12),
-              Row(children: [Expanded(child: stats[2]), Expanded(child: stats[3])]),
+              Row(
+                children: [
+                  Expanded(child: stats[2]),
+                  Expanded(child: stats[3]),
+                ],
+              ),
             ],
           );
         }
@@ -1189,7 +1185,11 @@ class _ProfileScreenState extends State<ProfileScreen>
                     shape: BoxShape.circle,
                     color: AppColors.deepNavy.withOpacity(0.08),
                   ),
-                  child: Icon(LucideIcons.clock, size: 18, color: AppColors.deepNavy),
+                  child: Icon(
+                    LucideIcons.clock,
+                    size: 18,
+                    color: AppColors.deepNavy,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Text(
@@ -1203,7 +1203,10 @@ class _ProfileScreenState extends State<ProfileScreen>
             const SizedBox(height: 8),
             ...List.generate(_bookingStats.recentOrders.length, (i) {
               final order = _bookingStats.recentOrders[i];
-              return _buildOrderRow(order, i == _bookingStats.recentOrders.length - 1);
+              return _buildOrderRow(
+                order,
+                i == _bookingStats.recentOrders.length - 1,
+              );
             }),
           ],
         ),
@@ -1215,28 +1218,31 @@ class _ProfileScreenState extends State<ProfileScreen>
     // Status badge config
     final bool isActive = order.isActive;
     final bool isCancelled = order.isCancelled;
-    final Color statusColor = isCancelled
-        ? AppColors.error
-        : isActive
+    final Color statusColor =
+        isCancelled
+            ? AppColors.error
+            : isActive
             ? AppColors.navOrange
             : AppColors.fleetGreen;
-    final IconData statusIcon = isCancelled
-        ? LucideIcons.xCircle
-        : isActive
+    final IconData statusIcon =
+        isCancelled
+            ? LucideIcons.circle
+            : isActive
             ? LucideIcons.clock
-            : LucideIcons.checkCircle2;
+            : LucideIcons.circle_check;
     final String statusLabel = _formatOrderStatus(order.status);
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
-        border: isLast
-            ? null
-            : Border(
-                bottom: BorderSide(
-                  color: AppColors.outlineVariant.withOpacity(0.15),
+        border:
+            isLast
+                ? null
+                : Border(
+                  bottom: BorderSide(
+                    color: AppColors.outlineVariant.withOpacity(0.15),
+                  ),
                 ),
-              ),
       ),
       child: Row(
         children: [
@@ -1337,7 +1343,10 @@ class _ProfileScreenState extends State<ProfileScreen>
       child: _buildSectionCard(
         title: _getProfile('accountDetails'),
         icon: LucideIcons.user,
-        action: _buildSectionAction(_getCommon('edit'), () => _showEditProfileSheet()),
+        action: _buildSectionAction(
+          _getCommon('edit'),
+          () => _showEditProfileSheet(),
+        ),
         children: [
           _buildDetailRow(
             icon: LucideIcons.user,
@@ -1419,22 +1428,22 @@ class _ProfileScreenState extends State<ProfileScreen>
       },
       child: _buildSectionCard(
         title: _getProfile('support'),
-        icon: LucideIcons.lifeBuoy,
+        icon: LucideIcons.life_buoy,
         children: [
           _buildActionRow(
-            icon: LucideIcons.helpCircle,
+            icon: LucideIcons.info,
             iconColor: AppColors.navOrange,
             title: _getProfile('helpCenter'),
             onTap: () => _showComingSoon(_getProfile('helpCenter')),
           ),
           _buildActionRow(
-            icon: LucideIcons.messageSquare,
+            icon: LucideIcons.message_square,
             iconColor: AppColors.deepNavy,
             title: _getProfile('contactSupport'),
             onTap: () => _showComingSoon(_getProfile('contactSupport')),
           ),
           _buildActionRow(
-            icon: LucideIcons.fileText,
+            icon: LucideIcons.file_text,
             iconColor: AppColors.fleetGreen,
             title: _getProfile('termsOfService'),
             onTap: () => _showComingSoon(_getProfile('termsOfService')),
@@ -1476,7 +1485,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(LucideIcons.logOut, color: AppColors.error, size: 20),
+              Icon(LucideIcons.log_out, color: AppColors.error, size: 20),
               const SizedBox(width: 10),
               Text(
                 _getProfile('signOut'),
@@ -1520,26 +1529,32 @@ class _ProfileScreenState extends State<ProfileScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // ✅ AFTER — wrap title in Expanded + Flexible so it shrinks instead of overflowing
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.deepNavy.withOpacity(0.08),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppColors.deepNavy.withOpacity(0.08),
+                      ),
+                      child: Icon(icon, size: 18, color: AppColors.deepNavy),
                     ),
-                    child: Icon(icon, size: 18, color: AppColors.deepNavy),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    title,
-                    style: AppTypography.headlineMd.copyWith(fontSize: 17),
-                  ),
-                ],
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        title,
+                        style: AppTypography.headlineMd.copyWith(fontSize: 17),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               if (action != null) action,
             ],
@@ -1659,7 +1674,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
             trailing ??
                 Icon(
-                  LucideIcons.chevronRight,
+                  LucideIcons.chevron_right,
                   size: 18,
                   color: AppColors.outline,
                 ),
@@ -1678,10 +1693,7 @@ class _AvatarSourceSheet extends StatelessWidget {
   final Map<String, dynamic> tProfile;
   final Map<String, dynamic> tCommon;
 
-  const _AvatarSourceSheet({
-    required this.tProfile,
-    required this.tCommon,
-  });
+  const _AvatarSourceSheet({required this.tProfile, required this.tCommon});
 
   String _getProfile(String key) => tProfile[key]?.toString() ?? key;
   String _getCommon(String key) => tCommon[key]?.toString() ?? key;
@@ -1744,7 +1756,7 @@ class _AvatarSourceSheet extends StatelessWidget {
           const SizedBox(height: 8),
           _buildSourceOption(
             context,
-            icon: LucideIcons.trash2,
+            icon: LucideIcons.trash,
             label: _getProfile('removePhoto'),
             color: AppColors.error,
             source: null,
@@ -1796,7 +1808,7 @@ class _AvatarSourceSheet extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            Icon(LucideIcons.chevronRight, color: AppColors.outline, size: 18),
+            Icon(LucideIcons.chevron_right, color: AppColors.outline, size: 18),
           ],
         ),
       ),

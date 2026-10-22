@@ -3,7 +3,7 @@
 // Matches the screenshot: green rounded pill for active, icon+label inside.
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 
@@ -25,11 +25,11 @@ class NavItems {
   NavItems._();
 
   static const List<NavItem> all = [
-    NavItem(icon: LucideIcons.home, label: 'Home', routeName: '/home'),
+    NavItem(icon: LucideIcons.house, label: 'Home', routeName: '/home'),
     // Note: LucideIcons.route may not exist in flutter package; map is the closest semantic match
     NavItem(icon: LucideIcons.search, label: 'Search', routeName: '/search'),
-    NavItem(icon: LucideIcons.clipboardList, label: 'Book', routeName: '/bookings'),
-    NavItem(icon: LucideIcons.messageCircle, label: 'Messages', routeName: '/messages'),
+    NavItem(icon: LucideIcons.clipboard_list, label: 'Book', routeName: '/bookings'),
+    NavItem(icon: LucideIcons.message_circle, label: 'Messages', routeName: '/messages'),
     NavItem(icon: LucideIcons.user, label: 'Profile', routeName: '/profile'),
   ];
 }

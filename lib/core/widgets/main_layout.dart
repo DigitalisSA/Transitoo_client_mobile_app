@@ -1,17 +1,21 @@
 // lib/core/widgets/main_layout.dart
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../localization/app_localizations.dart';
+import '../navigation/app_router.dart';
+import '../services/user_session_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 import 'app_navigation.dart';
 
-class MainLayout extends StatelessWidget {
+class MainLayout extends StatefulWidget {
   final Widget body;
-  final int currentNavIndex;
-  final Color? backgroundColor;
+  final String? currentRoute;
   final Function(int index, String routeName)? onNavTap;
+  final Color? backgroundColor;
 
+  // Optional overrides — normally leave all three null and the
+  // UserSessionService values are used automatically.
   final String? drawerUserName;
   final String? drawerGreeting;
   final String? avatarUrl;
@@ -20,14 +24,14 @@ class MainLayout extends StatelessWidget {
   final String? title;
   final List<Widget> actions;
   final VoidCallback? onAvatarTap;
-  final bool showTopBarAvatar; // ← ADDED
+  final bool showTopBarAvatar;
 
   const MainLayout({
     super.key,
     required this.body,
-    required this.currentNavIndex,
-    this.backgroundColor,
+    this.currentRoute,
     this.onNavTap,
+    this.backgroundColor,
     this.drawerUserName,
     this.drawerGreeting,
     this.avatarUrl,
@@ -35,67 +39,109 @@ class MainLayout extends StatelessWidget {
     this.title,
     this.actions = const [],
     this.onAvatarTap,
-    this.showTopBarAvatar = true, // ← ADDED
+    this.showTopBarAvatar = true,
   });
 
   @override
+  State<MainLayout> createState() => _MainLayoutState();
+}
+
+class _MainLayoutState extends State<MainLayout> {
+  @override
+  void initState() {
+    super.initState();
+    UserSessionService.instance.ensureLoaded(); // fires once app-wide
+  }
+
+  String _greeting(AppLocalizations l) {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return l.t('home.greetingMorning');
+    if (hour < 17) return l.t('home.greetingAfternoon');
+    return l.t('home.greetingEvening');
+  }
+
+  int get _activeIndex {
+    final route = widget.currentRoute ?? AppRouter.currentRoute;
+    final i = NavItems.indexForRoute(route);
+    return i == -1 ? 0 : i;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final isWide = MediaQuery.of(context).size.width >= 900;
+    return AnimatedBuilder(
+      animation: UserSessionService.instance,
+      builder: (context, _) {
+        final l = AppLocalizations.of(context);
+        final session = UserSessionService.instance;
 
-    if (isWide) {
-      return Scaffold(
-        backgroundColor: backgroundColor,
-        body: Row(
-          children: [
-            AppSidebarRail(
-              currentIndex: currentNavIndex,
-              onTap: (index, routeName) => _handleTap(context, index, routeName),
-              userName: drawerUserName,
-              greeting: drawerGreeting,
-              avatarUrl: avatarUrl,
-            ),
-            Expanded(
-              child: Column(
-                children: [
-                  if (showTopBar) _buildTopBar(context, isWide: true),
-                  Expanded(child: body),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
+        // Screen override wins; otherwise session data; else fallbacks.
+        final userName = widget.drawerUserName ??
+            (session.firstName.isEmpty ? l.t('home.welcome') : session.firstName);
+        final greeting = widget.drawerGreeting ?? _greeting(l);
+        final avatarUrl = widget.avatarUrl ?? session.avatarUrl;
 
-    return Scaffold(
-      backgroundColor: backgroundColor,
-      appBar: showTopBar ? _buildTopBar(context, isWide: false) : null,
-      drawer: showTopBar
-          ? AppNavigationDrawer(
-              currentIndex: currentNavIndex,
-              onTap: (index, routeName) => _handleTap(context, index, routeName),
-              userName: drawerUserName,
-              greeting: drawerGreeting,
-              avatarUrl: avatarUrl,
-            )
-          : null,
-      body: body,
+        final isWide = MediaQuery.of(context).size.width >= 900;
+
+        if (isWide) {
+          return Scaffold(
+            backgroundColor: widget.backgroundColor,
+            body: Row(
+              children: [
+                AppSidebarRail(
+                  currentIndex: _activeIndex,
+                  onTap: (i, r) => _handleTap(context, i, r),
+                  userName: userName,
+                  greeting: greeting,
+                  avatarUrl: avatarUrl,
+                ),
+                Expanded(
+                  child: Column(
+                    children: [
+                      if (widget.showTopBar) _buildTopBar(context, avatarUrl, isWide: true),
+                      Expanded(child: widget.body),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Scaffold(
+          backgroundColor: widget.backgroundColor,
+          appBar: widget.showTopBar ? _buildTopBar(context, avatarUrl, isWide: false) : null,
+          drawer: widget.showTopBar
+              ? AppNavigationDrawer(
+                  currentIndex: _activeIndex,
+                  onTap: (i, r) => _handleTap(context, i, r),
+                  userName: userName,
+                  greeting: greeting,
+                  avatarUrl: avatarUrl,
+                )
+              : null,
+          body: widget.body,
+        );
+      },
     );
   }
 
   void _handleTap(BuildContext context, int index, String routeName) {
-    if (index == currentNavIndex) return;
-
-    if (onNavTap != null) {
-      onNavTap!(index, routeName);
-    } else {
-      debugPrint('[MainLayout] Nav tap: $routeName');
+    if (widget.onNavTap != null) {
+      widget.onNavTap!(index, routeName);
+      return;
     }
+    AppRouter.goToTab(context, routeName);
   }
 
-  PreferredSizeWidget _buildTopBar(BuildContext context, {required bool isWide}) {
+  PreferredSizeWidget _buildTopBar(
+    BuildContext context,
+    String? avatarUrl, {
+    required bool isWide,
+  }) {
     final l = AppLocalizations.of(context);
+    final avatarTap =
+        widget.onAvatarTap ?? () => AppRouter.goToTab(context, AppRoutes.profile);
+
     return AppBar(
       automaticallyImplyLeading: false,
       backgroundColor: AppColors.surfaceContainerLowest.withOpacity(0.96),
@@ -114,20 +160,30 @@ class MainLayout extends StatelessWidget {
               ),
             ),
       title: Text(
-        title ?? l.t('app.name'),
+        widget.title ?? l.t('app.name'),
         style: AppTypography.labelLg.copyWith(
           fontWeight: FontWeight.w700,
           color: AppColors.onSurface,
         ),
       ),
       actions: [
-        ...actions,
-        if (avatarUrl != null && showTopBarAvatar) // ← CHANGED
+        ...widget.actions,
+        if (widget.showTopBarAvatar)
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: _TopBarAvatar(
-              avatarUrl: avatarUrl!,
-              onTap: onAvatarTap,
+            child: GestureDetector(
+              onTap: avatarTap,
+              child: Container(
+                padding: const EdgeInsets.all(1.5),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: AppColors.outlineVariant.withOpacity(0.35),
+                    width: 1.2,
+                  ),
+                ),
+                child: NavAvatar(size: 37, avatarUrl: avatarUrl),
+              ),
             ),
           ),
       ],
@@ -137,48 +193,6 @@ class MainLayout extends StatelessWidget {
           height: 1,
           thickness: 1,
           color: AppColors.outlineVariant.withOpacity(0.22),
-        ),
-      ),
-    );
-  }
-}
-
-class _TopBarAvatar extends StatelessWidget {
-  final String avatarUrl;
-  final VoidCallback? onTap;
-
-  const _TopBarAvatar({
-    required this.avatarUrl,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final imageProvider = avatarUrl.trim().isNotEmpty
-        ? NetworkImage(avatarUrl)
-        : const AssetImage('assets/images/default_avatar.webp');
-
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: AppColors.outlineVariant.withOpacity(0.35),
-            width: 1.2,
-          ),
-        ),
-        child: ClipOval(
-          child: Image(
-            image: imageProvider as ImageProvider,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Image.asset(
-              'assets/images/default_avatar.webp',
-              fit: BoxFit.cover,
-            ),
-          ),
         ),
       ),
     );

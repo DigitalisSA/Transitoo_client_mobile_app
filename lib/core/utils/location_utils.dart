@@ -1,12 +1,30 @@
 // lib/core/utils/location_utils.dart
-// Location helpers for Google Maps coordinates and route calculations.
+// Free location stack — OpenStreetMap:
+//  - Nominatim  → reverse geocoding + search/autocomplete
+//  - OSRM       → road-following routes (see route_service.dart)
+// Google Maps dependencies fully removed. LatLng now comes from latlong2.
+//
+// PRODUCTION NOTES (Nominatim public server):
+//  - Max 1 request/second, and a User-Agent identifying the app is REQUIRED
+//    (requests with the default Dart UA get blocked). Update [_userAgent].
+//  - Search is debounced (600 ms) in the autocomplete widget.
+//  - For heavy traffic, self-host Nominatim or use a commercial geocoder and
+//    change [_nominatimBaseUrl] only.
 
 import 'dart:convert';
 import 'dart:math';
-
-import 'package:flutter/foundation.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
+
+import '../services/route_service.dart';
+
+const String _nominatimBaseUrl = 'https://nominatim.openstreetmap.org';
+
+/// ⚠️ Replace the contact e-mail with your real one (Nominatim policy).
+const String _userAgent =
+    'TransitooClient/1.0 (Android; contact: support@digitalissa.com)';
+
+const Duration _geocodeTimeout = Duration(seconds: 10);
 
 class LocationPlace {
   final String id;
@@ -25,7 +43,7 @@ class LocationPlace {
   String toString() => 'LocationPlace($name, $latLng)';
 }
 
-// Calculate distance between two points in km (Haversine)
+/// Haversine distance in km (unchanged logic — works with latlong2.LatLng).
 double calculateDistanceKm(LatLng a, LatLng b) {
   const double earthRadius = 6371.0; // km
 
@@ -48,170 +66,175 @@ double calculateDistanceKm(LatLng a, LatLng b) {
 
 double _toRadians(double degrees) => degrees * (3.141592653589793 / 180.0);
 
-/// Reverse geocode coordinates into a human-readable address.
-/// Uses the Geocoding API (maps.googleapis.com).
-Future<String> reverseGeocode(double lat, double lng, String apiKey) async {
+// ═══════════════════════════════════════════════════════════
+// REVERSE GEOCODING (Nominatim) — replaces the Google Geocoding API.
+// The old [apiKey] parameter is kept (optional, IGNORED) so existing
+// call sites keep compiling.
+// ═══════════════════════════════════════════════════════════
+Future<String> reverseGeocode(double lat, double lng, [String? apiKey]) async {
   try {
-    final uri = Uri.parse('https://maps.googleapis.com/maps/api/geocode/json')
-        .replace(queryParameters: {
-      'latlng': '$lat,$lng',
-      'key': apiKey,
-      'language': 'en',
-    });
-
-    debugPrint('[geocode] Request: $lat,$lng');
-
-    final response = await http.get(
-      uri,
-      headers: {
-        'X-Android-Package': 'com.example.client_app',
-        'X-Android-Cert': 'AE473E021430A5720084AA782EC525933A333316',
+    final uri = Uri.parse('$_nominatimBaseUrl/reverse').replace(
+      queryParameters: {
+        'format': 'jsonv2',
+        'lat': '$lat',
+        'lon': '$lng',
+        'zoom': '18',
+        'addressdetails': '1',
+        'accept-language': 'en',
       },
     );
 
-    debugPrint('[geocode] HTTP ${response.statusCode}');
+    print('[geocode] reverse → $lat,$lng');
+
+    final response = await http
+        .get(
+          uri,
+          headers: {'User-Agent': _userAgent, 'Accept': 'application/json'},
+        )
+        .timeout(_geocodeTimeout);
+
+    print('[geocode] ← ${response.statusCode}');
 
     if (response.statusCode == 200) {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final results = data['results'] as List<dynamic>?;
+      final data = jsonDecode(response.body);
+      if (data is Map<String, dynamic>) {
+        // Build a short "street, city" style address like the Google version.
+        final a = data['address'] as Map<String, dynamic>?;
+        if (a != null) {
+          final road = a['road']?.toString();
+          final house = a['house_number']?.toString();
+          final city =
+              (a['city'] ?? a['town'] ?? a['village'] ?? a['municipality'])
+                  ?.toString();
+          final suburb =
+              (a['suburb'] ?? a['neighbourhood'] ?? a['city_district'])
+                  ?.toString();
 
-      if (results != null && results.isNotEmpty) {
-        final first = results.first as Map<String, dynamic>;
-        final address = first['formatted_address'] as String?;
-        debugPrint('[geocode] Address found: ${address ?? "Current Location"}');
-        return address ?? 'Current Location';
+          final parts = <String>[];
+          if (road != null) parts.add(house != null ? '$house $road' : road);
+          if (city != null && !parts.contains(city)) {
+            parts.add(city);
+          } else if (suburb != null) {
+            parts.add(suburb);
+          }
+          if (parts.isNotEmpty) return parts.join(', ');
+        }
+
+        final display = data['display_name']?.toString();
+        if (display != null && display.isNotEmpty) return display;
       }
-
-      debugPrint('[geocode] No results returned');
     } else {
-      debugPrint('[geocode] Error body: ${response.body}');
+      print('[geocode] error body: ${response.body}');
     }
   } catch (e) {
-    debugPrint('[geocode] Reverse geocode error: $e');
+    print('[geocode] reverse geocode error: $e');
   }
 
+  // Same failure contract as the previous implementation.
   return 'Current Location';
 }
 
-Future<List<LatLng>> fetchRealRoute(
-  LatLng origin,
-  LatLng destination,
-  String apiKey, {
-  String travelMode = 'driving',
+// ═══════════════════════════════════════════════════════════
+// FORWARD SEARCH / AUTOCOMPLETE (Nominatim) — replaces Google Places.
+// ═══════════════════════════════════════════════════════════
+Future<List<LocationPlace>> searchPlaces(
+  String query, {
+  String language = 'en',
+  int limit = 6,
 }) async {
+  final q = query.trim();
+  if (q.length < 3) return const [];
+
   try {
-    final uri = Uri.parse(
-      'https://maps.googleapis.com/maps/api/directions/json',
-    ).replace(
+    final uri = Uri.parse('$_nominatimBaseUrl/search').replace(
       queryParameters: {
-        'origin': '${origin.latitude},${origin.longitude}',
-        'destination': '${destination.latitude},${destination.longitude}',
-        'mode': travelMode,
-        'alternatives': 'false',
-        'key': apiKey,
+        'q': q,
+        'format': 'jsonv2',
+        'limit': '$limit',
+        'addressdetails': '1',
+        'accept-language': language,
       },
     );
 
-    debugPrint('================ ROUTE REQUEST ================');
-    debugPrint('FROM: ${origin.latitude},${origin.longitude}');
-    debugPrint('TO  : ${destination.latitude},${destination.longitude}');
-    print('ROUTE REQUEST');
+    final response = await http
+        .get(
+          uri,
+          headers: {'User-Agent': _userAgent, 'Accept': 'application/json'},
+        )
+        .timeout(_geocodeTimeout);
 
-    final response = await http.get(uri);
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      if (data is List) {
+        final results = <LocationPlace>[];
+        for (final item in data) {
+          if (item is! Map<String, dynamic>) continue;
+          final lat = double.tryParse(item['lat']?.toString() ?? '');
+          final lng = double.tryParse(item['lon']?.toString() ?? '');
+          if (lat == null || lng == null || !_isValidCoord(lat, lng)) continue;
 
-    debugPrint('HTTP: ${response.statusCode}');
-    debugPrint(response.body);
+          final displayName = item['display_name']?.toString() ?? '';
+          final name = item['name']?.toString();
 
-    if (response.statusCode != 200) {
-      return [];
-    }
-
-    final data = jsonDecode(response.body);
-
-    if (data['status'] != 'OK') {
-      print('');
-      print('========== ROUTE ERROR ==========');
-      print('STATUS: ${data['status']}');
-
-      if (data['error_message'] != null) {
-        print(data['error_message']);
+          results.add(
+            LocationPlace(
+              id:
+                  item['osm_id']?.toString() ??
+                  item['place_id']?.toString() ??
+                  '${lat}_$lng',
+              name:
+                  (name != null && name.trim().isNotEmpty)
+                      ? name
+                      : _shortName(displayName),
+              address: displayName,
+              latLng: LatLng(lat, lng),
+            ),
+          );
+        }
+        print('[geocode] search "$q" → ${results.length} results');
+        return results;
       }
-
-      print('===============================');
-
-      return [];
+    } else {
+      print('[geocode] search HTTP ${response.statusCode}');
     }
-
-    final routes = data['routes'];
-
-    if (routes == null || routes.isEmpty) {
-      return [];
-    }
-
-    final encoded =
-        routes[0]['overview_polyline']?['points'];
-
-    if (encoded == null) {
-      return [];
-    }
-
-    final decoded = _decodePolyline(encoded);
-
-    final cleaned = <LatLng>[];
-
-    LatLng? previous;
-
-    for (final p in decoded) {
-      if (previous == null ||
-          calculateDistanceKm(previous, p) > 0.01) {
-        cleaned.add(p);
-        previous = p;
-      }
-    }
-
-    debugPrint(
-      'ROUTE POINTS → raw=${decoded.length} cleaned=${cleaned.length}',
-    );
-
-    return cleaned;
   } catch (e) {
-    debugPrint('ROUTE ERROR: $e');
-    return [];
+    print('[geocode] search error: $e');
   }
+  return const [];
 }
 
-/// Decode Google Maps encoded polyline string into LatLng list.
-List<LatLng> _decodePolyline(String encoded) {
-  final List<LatLng> points = [];
-  int index = 0;
-  int len = encoded.length;
-  int lat = 0;
-  int lng = 0;
+/// Best-effort geocoding of raw text (the "use text" manual fallback).
+Future<LocationPlace?> geocodeText(String text, {String language = 'en'}) async {
+  final results = await searchPlaces(text, language: language, limit: 1);
+  return results.isEmpty ? null : results.first;
+}
 
-  while (index < len) {
-    int b;
-    int shift = 0;
-    int result = 0;
-    do {
-      b = encoded.codeUnitAt(index++) - 63;
-      result |= (b & 0x1f) << shift;
-      shift += 5;
-    } while (b >= 0x20);
-    int dlat = ((result & 1) != 0) ? ~(result >> 1) : (result >> 1);
-    lat += dlat;
+String _shortName(String displayName) {
+  final first = displayName.split(',').first.trim();
+  return first.isEmpty ? displayName : first;
+}
 
-    shift = 0;
-    result = 0;
-    do {
-      b = encoded.codeUnitAt(index++) - 63;
-      result |= (b & 0x1f) << shift;
-      shift += 5;
-    } while (b >= 0x20);
-    int dlng = ((result & 1) != 0) ? ~(result >> 1) : (result >> 1);
-    lng += dlng;
+// ═══════════════════════════════════════════════════════════
+// ROUTING (OSRM — real road-following polylines + turn-by-turn).
+// Backward-compatible wrapper: the old Google Directions call returned
+// only points — this returns the OSRM polyline. The [apiKey] parameter
+// is kept (optional, IGNORED) so existing call sites keep compiling.
+// Need distance/duration/steps? Call RouteService.getRoute directly.
+// ═══════════════════════════════════════════════════════════
+Future<List<LatLng>> fetchRealRoute(
+  LatLng origin,
+  LatLng destination, [
+  String? apiKey,
+]) async {
+  final result = await RouteService.getRoute(
+    origin: origin,
+    destination: destination,
+  );
+  return result?.points ?? const [];
+}
 
-    points.add(LatLng(lat / 1E5, lng / 1E5));
-  }
-
-  return points;
+bool _isValidCoord(double lat, double lng) {
+  if (!lat.isFinite || !lng.isFinite) return false;
+  if (lat == 0 && lng == 0) return false;
+  return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
 }

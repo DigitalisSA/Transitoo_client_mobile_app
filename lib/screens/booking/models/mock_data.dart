@@ -1,7 +1,7 @@
 // lib/screens/booking/models/mock_data.dart
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../core/localization/app_localizations.dart';
 import 'booking_models.dart';
 
@@ -65,7 +65,7 @@ class LocalizedMockData {
         bestFor: l.t('vehicles.bestForHeavy'),
         minPrice: 40000,
         maxPrice: 80000,
-        icon: LucideIcons.locateFixed,
+        icon: LucideIcons.locate_fixed,
         suitableItems: [
           l.t('items.bulk'),
           l.t('items.industrial'),

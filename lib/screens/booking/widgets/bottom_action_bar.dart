@@ -1,7 +1,7 @@
 // lib/screens/booking/widgets/bottom_action_bar.dart
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 
@@ -119,7 +119,7 @@ class BottomActionBar extends StatelessWidget {
                               if (!isLastStep) ...[
                                 const SizedBox(width: 8),
                                 const Icon(
-                                  LucideIcons.chevronRight,
+                                  LucideIcons.chevron_right,
                                   color: Colors.white,
                                   size: 18,
                                 ),

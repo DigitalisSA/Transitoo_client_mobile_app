@@ -2,7 +2,7 @@
 // GPS location service: permissions, current position, stream updates.
 
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 
 class LocationService {
   LocationService._();

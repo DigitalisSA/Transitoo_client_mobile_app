@@ -4,7 +4,7 @@
 import 'package:client_app/core/localization/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/main_layout.dart';
@@ -104,7 +104,7 @@ class _BookingScreenState extends State<BookingScreen>
     if (_booking.selectedDriver != null &&
         _booking.selectedDriver!.distanceKm > 3) {
       tips.add({
-        'icon': LucideIcons.mapPin,
+        'icon': LucideIcons.map_pin,
         'title': l.t('booking.savingsCloserDriver'),
         'saving': '~${CurrencyFormatter.formatCompact(price * 0.15)}',
       });
@@ -132,37 +132,7 @@ class _BookingScreenState extends State<BookingScreen>
     return tips;
   }
 
-  void _handleNavTap(BuildContext context, int index, String routeName) {
-    final l = AppLocalizations.of(context);
-    if (index == 2) return;
-    Widget? targetScreen;
-    switch (routeName) {
-      case '/home':
-        targetScreen = const HomeScreen();
-        break;
-      case '/search':
-        _showToast('${l.t('navigation.search')} ${l.t('common.comingSoon')}');
-        return;
-      case '/bookings':
-        return;
-      case '/messages':
-         _showToast('${l.t('navigation.messages')} ${l.t('common.comingSoon')}');
-        return;
-      case '/profile':
-        targetScreen = const ProfileScreen();
-        break;
-    }
-    if (targetScreen != null) {
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          pageBuilder: (_, animation, __) => targetScreen!,
-          transitionsBuilder: (_, animation, __, child) =>
-              FadeTransition(opacity: animation, child: child),
-          transitionDuration: const Duration(milliseconds: 200),
-        ),
-      );
-    }
-  }
+ 
 
   void _showToast(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -194,9 +164,7 @@ class _BookingScreenState extends State<BookingScreen>
   @override
   Widget build(BuildContext context) {
     return MainLayout(
-      currentNavIndex: 2,
       backgroundColor: AppColors.background,
-      onNavTap: (index, route) => _handleNavTap(context, index, route),
       body: Column(
         children: [
           StepperHeader(

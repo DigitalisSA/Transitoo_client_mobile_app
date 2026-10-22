@@ -1,7 +1,7 @@
 // lib/screens/booking/steps/pricing_step.dart
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -46,7 +46,7 @@ class _PricingStepState extends State<PricingStep> {
           const SizedBox(height: 20),
           _LocationField(
             label: 'Pickup Location',
-            icon: LucideIcons.mapPin,
+            icon: LucideIcons.map_pin,
             iconColor: AppColors.fleetGreen,
             onChanged: widget.onPickupChanged,
           ),
@@ -288,7 +288,7 @@ class _ExpandableCard extends StatelessWidget {
                   turns: isExpanded ? 0.5 : 0,
                   duration: const Duration(milliseconds: 200),
                   child: Icon(
-                    LucideIcons.chevronDown,
+                    LucideIcons.chevron_down,
                     size: 18,
                     color: iconColor,
                   ),

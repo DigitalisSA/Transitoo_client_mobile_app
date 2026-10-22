@@ -2,7 +2,7 @@
 
 import 'package:client_app/core/localization/app_localizations.dart';
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../models/booking_models.dart';
@@ -37,7 +37,7 @@ class DriverStep extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(LucideIcons.userX, size: 48, color: AppColors.outline),
+            Icon(LucideIcons.user, size: 48, color: AppColors.outline),
             const SizedBox(height: 16),
             Text(
               l.t('booking.noDrivers'),

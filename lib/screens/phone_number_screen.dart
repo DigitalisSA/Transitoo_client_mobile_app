@@ -2,7 +2,7 @@
 // WhatsApp-style phone entry. Clean, centered, minimal. Fixed overflow.
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/auth_service.dart';
 import '../core/theme/app_colors.dart';
@@ -76,7 +76,7 @@ class _PhoneNumberScreenState extends State<PhoneNumberScreen>
           pageBuilder: (_, __, ___) => OtpVerificationScreen(
             phone: phone,
             countryCode: _countryCode,
-            rawNumber: raw,
+            rawIdentifier: raw,
           ),
           transitionsBuilder: (_, animation, __, child) {
             const begin = Offset(1.0, 0.0);
@@ -189,7 +189,7 @@ class _PhoneNumberScreenState extends State<PhoneNumberScreen>
                                           ),
                                         ),
                                         const Icon(
-                                          LucideIcons.chevronDown,
+                                          LucideIcons.chevron_down,
                                           size: 16,
                                           color: AppColors.outline,
                                         ),

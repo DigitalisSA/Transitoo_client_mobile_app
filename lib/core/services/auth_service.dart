@@ -8,6 +8,7 @@
 //    experiences a 401 delay. This is how WhatsApp does it.
 // 3. updateProfileWithAvatar now handles 401 with a single retry.
 // 4. logout() stops the proactive refresh timer.
+// 5. UPDATED: sendOtp, resendOtp, and verifyOtp now support both email and phone.
 
 import 'dart:async';
 import 'dart:convert';
@@ -22,21 +23,12 @@ import 'user_service.dart';
 
 class AuthService {
   // ── Refresh serialization ──
-  // Only ONE refresh HTTP request runs at a time. All other callers
-  // await the same Future. This prevents the rotated refresh token
-  // from being consumed twice.
   static Future<bool>? _refreshFuture;
 
   // ── Proactive refresh ──
   static Timer? _proactiveRefreshTimer;
   static const _proactiveRefreshInterval = Duration(minutes: 12);
 
-  // ═══════════════════════════════════════════════════════════════
-  //  PROACTIVE TOKEN REFRESH
-  // ═══════════════════════════════════════════════════════════════
-
-  /// Start a periodic timer that silently refreshes the access token
-  /// every 12 minutes. Call after login and on app startup.
   static void startProactiveRefresh() {
     _proactiveRefreshTimer?.cancel();
     _proactiveRefreshTimer = Timer.periodic(
@@ -45,25 +37,19 @@ class AuthService {
         print('[AuthService] Proactive token refresh triggered...');
         final result = await refreshTokenSilently();
         if (!result) {
-          print('[AuthService] Proactive refresh failed — '
-              'will retry next cycle');
+          print('[AuthService] Proactive refresh failed — will retry next cycle');
         }
       },
     );
-    print('[AuthService] Proactive refresh started '
-        '(every ${_proactiveRefreshInterval.inMinutes}min)');
+    print('[AuthService] Proactive refresh started (every ${_proactiveRefreshInterval.inMinutes}min)');
   }
 
-  /// Stop the proactive refresh timer. Call on logout.
   static void stopProactiveRefresh() {
     _proactiveRefreshTimer?.cancel();
     _proactiveRefreshTimer = null;
     print('[AuthService] Proactive refresh stopped');
   }
 
-  /// Call on app startup if the user is already logged in.
-  /// Ensures the proactive refresh timer is running even if the
-  /// app was killed and reopened without re-logging in.
   static Future<void> initializeTokenRefresh() async {
     final loggedIn = await isLoggedIn();
     if (loggedIn) {
@@ -73,12 +59,19 @@ class AuthService {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  //  SEND OTP
+  //  SEND OTP (Supports both Email and Phone)
   // ═══════════════════════════════════════════════════════════════
 
-  static Future<Map<String, dynamic>> sendOtp({required String phone}) async {
-    print('[AuthService] Sending OTP to: $phone');
+  static Future<Map<String, dynamic>> sendOtp({
+    String? phone,
+    String? email,
+  }) async {
+    print('[AuthService] Sending OTP to: ${email ?? phone}');
     try {
+      final body = <String, dynamic>{};
+      if (email != null) body['email'] = email;
+      if (phone != null) body['phone'] = phone;
+
       final response = await http
           .post(
             Uri.parse(ApiConstants.sendOtpEndpoint),
@@ -86,7 +79,7 @@ class AuthService {
               'Accept': 'application/json',
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({'phone': phone}),
+            body: jsonEncode(body),
           )
           .timeout(ApiConstants.requestTimeout);
 
@@ -108,12 +101,19 @@ class AuthService {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  //  RESEND OTP
+  //  RESEND OTP (Supports both Email and Phone)
   // ═══════════════════════════════════════════════════════════════
 
-  static Future<Map<String, dynamic>> resendOtp({required String phone}) async {
-    print('[AuthService] Resending OTP to: $phone');
+  static Future<Map<String, dynamic>> resendOtp({
+    String? phone,
+    String? email,
+  }) async {
+    print('[AuthService] Resending OTP to: ${email ?? phone}');
     try {
+      final body = <String, dynamic>{};
+      if (email != null) body['email'] = email;
+      if (phone != null) body['phone'] = phone;
+
       final response = await http
           .post(
             Uri.parse(ApiConstants.resendOtpEndpoint),
@@ -121,7 +121,7 @@ class AuthService {
               'Accept': 'application/json',
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({'phone': phone}),
+            body: jsonEncode(body),
           )
           .timeout(ApiConstants.requestTimeout);
 
@@ -144,18 +144,23 @@ class AuthService {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  //  VERIFY OTP
+  //  VERIFY OTP (Supports both Email and Phone)
   // ═══════════════════════════════════════════════════════════════
 
   static Future<Map<String, dynamic>> verifyOtp({
-    required String phone,
+    String? phone,
+    String? email,
     required String otp,
   }) async {
-    print('[AuthService] Verifying OTP for: $phone');
+    print('[AuthService] Verifying OTP for: ${email ?? phone}');
     final deviceHeaders = await DeviceService.getDeviceHeaders();
     print('[AuthService] Device headers: $deviceHeaders');
 
     try {
+      final body = <String, dynamic>{'otp': otp};
+      if (email != null) body['email'] = email;
+      if (phone != null) body['phone'] = phone;
+
       final response = await http
           .post(
             Uri.parse(ApiConstants.verifyOtpEndpoint),
@@ -164,7 +169,7 @@ class AuthService {
               'Content-Type': 'application/json',
               ...deviceHeaders,
             },
-            body: jsonEncode({'phone': phone, 'otp': otp}),
+            body: jsonEncode(body),
           )
           .timeout(ApiConstants.requestTimeout);
 
@@ -188,7 +193,6 @@ class AuthService {
         final user = tokenData['user'] as Map<String, dynamic>?;
         if (user != null) await UserService.saveUser(user);
 
-        // ✅ Start proactive refresh so the token never expires silently
         startProactiveRefresh();
 
         return {

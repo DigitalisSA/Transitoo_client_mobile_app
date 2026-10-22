@@ -2,7 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../models/booking_models.dart';
@@ -77,7 +77,7 @@ class _ItemCardState extends State<ItemCard> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: const Icon(
-                    LucideIcons.trash2,
+                    LucideIcons.trash,
                     color: AppColors.error,
                     size: 16,
                   ),
@@ -145,7 +145,7 @@ class _ItemCardState extends State<ItemCard> {
                   color: AppColors.navOrange.withOpacity(0.1),
                 ),
                 child: const Icon(
-                  LucideIcons.alertTriangle,
+                  LucideIcons.triangle_alert,
                   color: AppColors.navOrange,
                   size: 18,
                 ),
@@ -181,7 +181,7 @@ class _ItemCardState extends State<ItemCard> {
             const SizedBox(height: 10),
             _TextField(
               hint: 'Special handling notes',
-              icon: LucideIcons.fileText,
+              icon: LucideIcons.file_text,
               maxLines: 2,
               onChanged: (v) {
                 widget.item.notes = v;
@@ -297,7 +297,7 @@ class _Dropdown extends StatelessWidget {
         child: DropdownButton<String>(
           value: value,
           isExpanded: true,
-          icon: const Icon(LucideIcons.chevronDown, size: 16),
+          icon: const Icon(LucideIcons.chevron_down, size: 16),
           dropdownColor: AppColors.surfaceContainerLowest,
           style: AppTypography.bodyMd.copyWith(color: AppColors.onSurface),
           items: items

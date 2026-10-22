@@ -2,6 +2,7 @@
 // Animated splash with auth state routing.
 
 import 'package:client_app/core/services/websocket_service.dart';
+import 'package:client_app/screens/email_screen.dart';
 import 'package:flutter/material.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/auth_service.dart';
@@ -53,7 +54,8 @@ class _SplashScreenState extends State<SplashScreen>
     try {
       final isLoggedIn = await AuthService.isLoggedIn();
       if (!isLoggedIn) {
-        _goTo(const PhoneNumberScreen());
+        // _goTo(const PhoneNumberScreen());
+        _goTo(const EmailScreen());
         return;
       }
 
@@ -62,7 +64,8 @@ class _SplashScreenState extends State<SplashScreen>
 
       if (result['success'] != true) {
         await AuthService.logout();
-        _goTo(const PhoneNumberScreen());
+        // _goTo(const PhoneNumberScreen());
+        _goTo(const EmailScreen());
         return;
       }
 
@@ -80,7 +83,8 @@ class _SplashScreenState extends State<SplashScreen>
     } catch (e) {
       print('[Splash] Session validation failed: $e');
       await AuthService.logout();
-      _goTo(const PhoneNumberScreen());
+      // _goTo(const PhoneNumberScreen());
+       _goTo(const EmailScreen());
     }
   }
 

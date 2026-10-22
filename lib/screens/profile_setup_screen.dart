@@ -3,8 +3,9 @@
 
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/auth_service.dart';
 import '../core/theme/app_colors.dart';
@@ -23,6 +24,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
     with SingleTickerProviderStateMixin {
   final _firstNameController = TextEditingController();
   final _usernameController = TextEditingController();
+  final _phoneController = TextEditingController(); // NEW
 
   File? _avatarFile;
   String? _avatarUrl;
@@ -51,6 +53,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
   void dispose() {
     _firstNameController.dispose();
     _usernameController.dispose();
+    _phoneController.dispose(); // NEW
     _animController.dispose();
     super.dispose();
   }
@@ -71,11 +74,30 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
     }
   }
 
+  /// Basic phone check: optional field, but if filled must look like a phone.
+  bool _isValidPhone(String phone) {
+    if (phone.isEmpty) return true; // optional
+    // Allow +, digits, spaces, dashes; require at least 8 digits
+    final digits = phone.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 8) return false;
+    return RegExp(r'^[\d\s\-\+\(\)]+$').hasMatch(phone);
+  }
+
   Future<void> _handleSave() async {
     final l = AppLocalizations.of(context);
     final firstName = _firstNameController.text.trim();
+    final phone = _phoneController.text.trim();
+
     if (firstName.isEmpty) {
       _showSnackBar(l.t('profile.firstName') + ' *', isError: true);
+      return;
+    }
+
+    if (!_isValidPhone(phone)) {
+      _showSnackBar(
+        l.t('profile.invalidPhone'), // add this key, or use a fixed string
+        isError: true,
+      );
       return;
     }
 
@@ -85,6 +107,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
       'first_name': firstName,
       if (_usernameController.text.trim().isNotEmpty)
         'username': _usernameController.text.trim(),
+      if (phone.isNotEmpty) 'phone': phone, // NEW — sent to TCS
     };
 
     final result = await AuthService.updateProfileWithAvatar(
@@ -210,6 +233,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
                   ),
                 ),
                 const SizedBox(height: 40),
+
+                // First name
                 _buildLabel(l.t('profile.firstName') + ' *'),
                 const SizedBox(height: 8),
                 _buildTextField(
@@ -218,14 +243,33 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
                   icon: LucideIcons.user,
                 ),
                 const SizedBox(height: 20),
+
+                // Phone (NEW)
+                _buildLabel(l.t('profile.phoneOptional')),
+                const SizedBox(height: 8),
+                _buildTextField(
+                  controller: _phoneController,
+                  hint: l.t('profile.phoneHint'), // e.g. +237 6XX XXX XXX
+                  icon: LucideIcons.phone,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'[\d\s\-\+\(\)]'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                // Username
                 _buildLabel(l.t('profile.usernameOptional')),
                 const SizedBox(height: 8),
                 _buildTextField(
                   controller: _usernameController,
                   hint: l.t('profile.usernameHint'),
-                  icon: LucideIcons.atSign,
+                  icon: LucideIcons.at_sign,
                 ),
                 const SizedBox(height: 40),
+
                 CustomButton(
                   text: l.t('common.done'),
                   onPressed: _handleSave,
@@ -258,6 +302,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
     required String hint,
     required IconData icon,
     TextInputType keyboardType = TextInputType.text,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return Container(
       decoration: BoxDecoration(
@@ -268,6 +313,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
+        inputFormatters: inputFormatters,
         style: AppTypography.bodyMd.copyWith(color: AppColors.onSurface),
         decoration: InputDecoration(
           hintText: hint,
