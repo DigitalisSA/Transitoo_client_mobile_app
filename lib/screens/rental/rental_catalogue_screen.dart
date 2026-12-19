@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/navigation/app_router.dart';
 import '../../core/services/rental_api_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
@@ -12,6 +13,7 @@ import '../../core/widgets/main_layout.dart';
 import '../../core/services/user_session_service.dart';
 import 'models/rental_models.dart';
 import 'rental_detail_screen.dart';
+import 'my_rentals_screen.dart';
 
 class RentalCatalogueScreen extends StatefulWidget {
   const RentalCatalogueScreen({super.key});
@@ -112,6 +114,7 @@ class _RentalCatalogueScreenState extends State<RentalCatalogueScreen> {
 
     return MainLayout(
       backgroundColor: AppColors.surface,
+      currentRoute: AppRoutes.rental,
       title: l.t('rental.title'),
       body: SafeArea(
         child: Column(
@@ -177,19 +180,20 @@ class _RentalCatalogueScreenState extends State<RentalCatalogueScreen> {
                         color: AppColors.deepNavy,
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: _isLoading
-                          ? const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
+                      child:
+                          _isLoading
+                              ? const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                              : const Icon(
+                                LucideIcons.compass,
                                 color: Colors.white,
+                                size: 20,
                               ),
-                            )
-                          : const Icon(
-                              LucideIcons.compass,
-                              color: Colors.white,
-                              size: 20,
-                            ),
                     ),
                   ),
                 ],
@@ -199,32 +203,35 @@ class _RentalCatalogueScreenState extends State<RentalCatalogueScreen> {
             // Category chips (from API)
             SizedBox(
               height: 40,
-              child: _isLoading && _categories.isEmpty
-                  ? const SizedBox.shrink()
-                  : ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      children: [
-                        _CategoryChip(
-                          label: l.t('rental.all'),
-                          selected: _selectedCategoryId == null,
-                          onTap: () =>
-                              setState(() => _selectedCategoryId = null),
-                        ),
-                        ..._categories.map(
-                          (cat) => _CategoryChip(
-                            label: cat.nom,
-                            selected: _selectedCategoryId == cat.id,
-                            onTap: () => setState(() {
-                              _selectedCategoryId =
-                                  _selectedCategoryId == cat.id
-                                      ? null
-                                      : cat.id;
-                            }),
+              child:
+                  _isLoading && _categories.isEmpty
+                      ? const SizedBox.shrink()
+                      : ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        children: [
+                          _CategoryChip(
+                            label: l.t('rental.all'),
+                            selected: _selectedCategoryId == null,
+                            onTap:
+                                () =>
+                                    setState(() => _selectedCategoryId = null),
                           ),
-                        ),
-                      ],
-                    ),
+                          ..._categories.map(
+                            (cat) => _CategoryChip(
+                              label: cat.nom,
+                              selected: _selectedCategoryId == cat.id,
+                              onTap:
+                                  () => setState(() {
+                                    _selectedCategoryId =
+                                        _selectedCategoryId == cat.id
+                                            ? null
+                                            : cat.id;
+                                  }),
+                            ),
+                          ),
+                        ],
+                      ),
             ),
             const SizedBox(height: 12),
             // Results header
@@ -259,6 +266,18 @@ class _RentalCatalogueScreenState extends State<RentalCatalogueScreen> {
           ],
         ),
       ),
+      actions: [
+        IconButton(
+          icon: const Icon(LucideIcons.clipboard_list),
+          color: AppColors.onSurface,
+          tooltip: 'Mes locations',
+          onPressed: () {
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const MyRentalsScreen()));
+          },
+        ),
+      ],
     );
   }
 
@@ -340,9 +359,7 @@ class _RentalCatalogueScreenState extends State<RentalCatalogueScreen> {
             car: car,
             onTap: () {
               Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => RentalDetailScreen(car: car),
-                ),
+                MaterialPageRoute(builder: (_) => RentalDetailScreen(car: car)),
               );
             },
           );
@@ -373,14 +390,16 @@ class _CategoryChip extends StatelessWidget {
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            color: selected
-                ? AppColors.fleetGreen
-                : AppColors.surfaceContainerLowest,
+            color:
+                selected
+                    ? AppColors.fleetGreen
+                    : AppColors.surfaceContainerLowest,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: selected
-                  ? AppColors.fleetGreen
-                  : AppColors.outlineVariant.withOpacity(0.6),
+              color:
+                  selected
+                      ? AppColors.fleetGreen
+                      : AppColors.outlineVariant.withOpacity(0.6),
             ),
           ),
           child: Text(
@@ -415,9 +434,7 @@ class _CarCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.surfaceContainerLowest,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: AppColors.outlineVariant.withOpacity(0.35),
-          ),
+          border: Border.all(color: AppColors.outlineVariant.withOpacity(0.35)),
           boxShadow: [
             BoxShadow(
               color: AppColors.primary.withOpacity(0.04),
@@ -434,28 +451,29 @@ class _CarCard extends StatelessWidget {
                 width: 110,
                 height: 80,
                 color: AppColors.surfaceContainer,
-                child: imageUrl.isNotEmpty
-                    ? Image.network(
-                        imageUrl,
-                        fit: BoxFit.cover,
-                        width: 110,
-                        height: 80,
-                        loadingBuilder: (context, child, progress) {
-                          if (progress == null) return child;
-                          return const Center(
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.fleetGreen,
+                child:
+                    imageUrl.isNotEmpty
+                        ? Image.network(
+                          imageUrl,
+                          fit: BoxFit.cover,
+                          width: 110,
+                          height: 80,
+                          loadingBuilder: (context, child, progress) {
+                            if (progress == null) return child;
+                            return const Center(
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.fleetGreen,
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                        errorBuilder: (_, __, ___) => _placeholder(),
-                      )
-                    : _placeholder(),
+                            );
+                          },
+                          errorBuilder: (_, __, ___) => _placeholder(),
+                        )
+                        : _placeholder(),
               ),
             ),
             const SizedBox(width: 14),

@@ -133,6 +133,19 @@ class _MainLayoutState extends State<MainLayout> {
     AppRouter.goToTab(context, routeName);
   }
 
+  /// NEW: returns true when the top-right avatar should be HIDDEN.
+  /// The user asked to remove the avatar from the Home, Messages,
+  /// and Rental screens only — the Profile screen (and any other
+  /// route that explicitly sets showTopBarAvatar: true) is unaffected.
+  /// Centralizing this check here means no screen file needs to change,
+  /// so there is zero risk of breaking the screens.
+  bool _isAvatarHiddenForCurrentRoute() {
+    final route = widget.currentRoute ?? AppRouter.currentRoute;
+    return route == AppRoutes.home ||
+        route == AppRoutes.messages ||
+        route == AppRoutes.rental;
+  }
+
   PreferredSizeWidget _buildTopBar(
     BuildContext context,
     String? avatarUrl, {
@@ -168,7 +181,11 @@ class _MainLayoutState extends State<MainLayout> {
       ),
       actions: [
         ...widget.actions,
-        if (widget.showTopBarAvatar)
+        // NEW: avatar is hidden on Home, Messages, Rental screens
+        // (see _isAvatarHiddenForCurrentRoute). It still appears on
+        // Profile and any other screen that explicitly opts in via
+        // showTopBarAvatar: true AND is not in the hide list.
+        if (widget.showTopBarAvatar && !_isAvatarHiddenForCurrentRoute())
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: GestureDetector(

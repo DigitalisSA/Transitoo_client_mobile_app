@@ -1,21 +1,27 @@
 // lib/screens/home_screen.dart
 // Map-first home screen with bottom booking sheet.
-// Uses Google Maps with real-time marker updates.
 // FULLY LOCALIZED.
-
+//
+// ACTIVE-ORDER PERSISTENCE (FIXED):
+//  - The FULL booking context is persisted via ActiveOrderStorage:
+//    order (price/distance/duration/createdAt…) + places + category +
+//    vehicle + fragility + the priceAccepted flow stage.
+//  - On relaunch the EXACT step is restored (driver-searching included)
+//    with real data, then re-hydrated from the server (source of truth).
+//  - DELIVERED orders are restored too, so the client can still tap
+//    "Complete Order" after a restart.
 import 'dart:async';
-import 'dart:math' show max;
-import 'dart:convert';
+
 import 'package:latlong2/latlong.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:client_app/core/services/booking_api_service.dart';
 import 'package:client_app/core/services/notification_service.dart';
 import 'package:client_app/core/services/notification_socket_service.dart';
 import 'package:client_app/core/services/websocket_service.dart';
-import 'package:client_app/screens/messages_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../core/localization/app_localizations.dart';
+import '../core/services/active_order_storage.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/user_service.dart';
 import '../core/theme/app_colors.dart';
@@ -24,8 +30,6 @@ import '../core/widgets/main_layout.dart';
 import '../core/widgets/map_overlay.dart';
 import '../screens/booking/models/booking_models.dart';
 import 'home/booking_sheet.dart';
-import 'profile_screen.dart';
-import 'rental/rental_catalogue_screen.dart';
 
 // ── Replace with your actual Google Maps API key ──
 const String _kGoogleApiKey = 'AIzaSyCyg4kMtbHgQusVM3Wen9j5AsYkuogayI0';
@@ -41,7 +45,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _userFirstName = '';
   String? _avatarUrl;
   bool _isLoading = true;
-
   int _unreadNotificationCount = 0;
   StreamSubscription? _notificationSub;
   StreamSubscription? _orderAcceptedSub;
@@ -56,9 +59,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   List<LatLng> _routePoints = [];
   bool _showUserLocationOnMap = false;
 
+  // ── NEW: flow-stage persistence ──
+  /// true once the client confirmed the price → persisted so a restart
+  /// resumes at "Searching for driver", not back at pricing.
+  bool _priceAccepted = false;
+
+  /// One-shot resume hint consumed by BookingSheet when the restored
+  /// order first appears (null → non-null transition).
+  bool _resumeDriverSearch = false;
+
   // Driver tracking state
   LatLng? _driverPosition;
-  // Driver identity for the avatar map marker
   String? _driverName;
   String? _driverAvatarUrl;
 
@@ -87,114 +98,239 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _headerFadeController.forward();
   }
 
-  // ── NEW: Listen for driver acceptance via Socket ──
+  // ── Listen for driver acceptance via Socket ──
   void _initOrderAcceptedListener() {
     _orderAcceptedSub = NotificationSocketService.instance.orderAcceptedStream
         .listen((data) {
-          _onOrderAccepted(data);
-        });
+      _onOrderAccepted(data);
+    });
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // RESTORE — full snapshot, crash-safe, server re-hydrated
+  // ═══════════════════════════════════════════════════════════
   Future<void> _restoreActiveOrder() async {
-    final prefs = await SharedPreferences.getInstance();
-    final activeOrderJson = prefs.getString('active_order');
-    if (activeOrderJson != null) {
+    final snapshot = await ActiveOrderStorage.load();
+    if (snapshot == null || !mounted) return;
+
+    final order = snapshot.order;
+    const terminal = {'COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED'};
+    if (terminal.contains(order.status.toUpperCase())) {
+      await ActiveOrderStorage.clear();
+      return;
+    }
+
+    // NOTE: DELIVERED is intentionally NOT cleared — the client must
+    // still be able to confirm receipt ("Complete Order") after a restart.
+    final hasDriver = order.driverId != null && order.driverId!.isNotEmpty;
+    final priceAccepted = snapshot.priceAccepted || hasDriver;
+
+    setState(() {
+      _orderResponse = order;
+      _pickup = snapshot.pickup;
+      _delivery = snapshot.delivery;
+      _selectedCategory = snapshot.category;
+      _selectedApiVehicle = snapshot.apiVehicle;
+      _fragilityLevel = snapshot.fragilityLevel ?? order.fragility;
+      _priceAccepted = priceAccepted;
+      _resumeDriverSearch = priceAccepted &&
+          !hasDriver &&
+          order.status.toUpperCase() != 'DELIVERED';
+    });
+    _maybeUpdateRoute();
+    _persistSnapshot(); // re-save in the upgraded v2 format
+
+    // Server is the source of truth — repairs legacy/partial snapshots
+    // (price, distance, duration, status, createdAt, driver assignment).
+    await _refreshRestoredOrder(order.id);
+    if (!mounted) return;
+
+    // Fill the category's vehicle list back in (best effort, non-blocking).
+    _reconcileCategoryFromApi();
+
+    final current = _orderResponse;
+    if (current == null) return; // refreshed order was terminal → reset
+
+    final driverId = current.driverId;
+    if (driverId != null && driverId.isNotEmpty) {
+      await _handleDriverAssigned(current);
+    } else if (current.status.toUpperCase() != 'DELIVERED') {
+      _startFallbackPolling(current.id);
+    }
+  }
+
+  /// Fetches the authoritative order after a restore and merges it into
+  /// state. 404 → the order is gone → reset. 403/network → keep the
+  /// snapshot (it already carries real data, unlike the old zeros).
+  Future<void> _refreshRestoredOrder(String orderId) async {
+    try {
+      final fresh = await BookingApiService.getOrderById(orderId);
+      if (!mounted) return;
+
+      final status = fresh.status.toUpperCase();
+      if (status == 'COMPLETED' ||
+          status == 'CANCELLED' ||
+          status == 'REJECTED' ||
+          status == 'EXPIRED') {
+        _onReset();
+        return;
+      }
+
+      final current = _orderResponse;
+      final merged = fresh.copyWith(
+        price: fresh.price > 0 ? fresh.price : (current?.price ?? 0),
+        distanceKm:
+            fresh.distanceKm > 0 ? fresh.distanceKm : (current?.distanceKm ?? 0),
+        durationMinutes: fresh.durationMinutes > 0
+            ? fresh.durationMinutes
+            : (current?.durationMinutes ?? 0),
+        driverId: fresh.driverId ?? current?.driverId,
+        clientId:
+            fresh.clientId.isNotEmpty ? fresh.clientId : (current?.clientId ?? ''),
+        createdAt:
+            fresh.createdAt.isNotEmpty ? fresh.createdAt : (current?.createdAt ?? ''),
+      );
+
+      setState(() {
+        _orderResponse = merged;
+        if (merged.driverId != null && merged.driverId!.isNotEmpty) {
+          _priceAccepted = true;
+          _resumeDriverSearch = false;
+        }
+      });
+      _persistSnapshot();
+    } on BookingApiException catch (e) {
+      if (e.statusCode == 404) {
+        if (mounted) _onReset();
+      } else {
+        print('[HomeScreen] Restore refresh skipped (${e.statusCode}) — '
+            'keeping snapshot data');
+      }
+    } catch (e) {
+      print('[HomeScreen] Restore refresh error (kept snapshot): $e');
+    }
+
+    await _repairPlaceNames();
+  }
+
+  /// Legacy snapshots had no real place names — reverse-geocode them once.
+  Future<void> _repairPlaceNames() async {
+    Future<LocationPlace?> repair(LocationPlace? p) async {
+      if (p == null) return null;
+      final n = p.name.trim();
+      if (n.isNotEmpty &&
+          n != 'Pickup Location' &&
+          n != 'Delivery Location') {
+        return null;
+      }
       try {
-        final Map<String, dynamic> orderData = jsonDecode(activeOrderJson);
-        final String orderId = orderData['id'];
-
-        final String status = orderData['status'] ?? '';
-        // If the order is no longer active, clear it
-        if (status == 'COMPLETED' ||
-            status == 'DELIVERED' ||
-            status == 'CANCELLED') {
-          prefs.remove('active_order');
-          return;
-        }
-
-        setState(() {
-          _orderResponse = OrderResponse(
-            id: orderId,
-            clientId: '',
-            pickupLat: (orderData['pickupLat'] as num).toDouble(),
-            pickupLng: (orderData['pickupLng'] as num).toDouble(),
-            dropoffLat: (orderData['dropoffLat'] as num).toDouble(),
-            dropoffLng: (orderData['dropoffLng'] as num).toDouble(),
-            vehicleTypeId: 0,
-            fragility: 0,
-            status: status,
-            price: 0,
-            distanceKm: 0,
-            durationMinutes: 0,
-            driverId: orderData['driverId'],
-            createdAt: '',
-            updatedAt: '',
-          );
-          _pickup = LocationPlace(
-            id:
-                'pickup_${_orderResponse!.pickupLat}_${_orderResponse!.pickupLng}',
-            name: 'Pickup Location',
-            address: 'Pickup Location',
-            latLng: LatLng(
-              _orderResponse!.pickupLat,
-              _orderResponse!.pickupLng,
-            ),
-          );
-          _delivery = LocationPlace(
-            id:
-                'delivery_${_orderResponse!.dropoffLat}_${_orderResponse!.dropoffLng}',
-            name: 'Delivery Location',
-            address: 'Delivery Location',
-            latLng: LatLng(
-              _orderResponse!.dropoffLat,
-              _orderResponse!.dropoffLng,
-            ),
-          );
-        });
-
-        _maybeUpdateRoute();
-
-        if (_orderResponse!.driverId != null &&
-            _orderResponse!.driverId!.isNotEmpty) {
-          await _handleDriverAssigned(_orderResponse!);
-        } else {
-          _startFallbackPolling(orderId);
-        }
-      } catch (e) {
-        print('[HomeScreen] Failed to restore active order: $e');
-        prefs.remove('active_order');
+        final address =
+            await reverseGeocode(p.latLng.latitude, p.latLng.longitude);
+        return LocationPlace(
+          id: p.id,
+          name: address,
+          address: address,
+          latLng: p.latLng,
+        );
+      } catch (_) {
+        return null;
       }
     }
+
+    final pickup = await repair(_pickup);
+    final delivery = await repair(_delivery);
+    if (!mounted) return;
+    if (pickup != null || delivery != null) {
+      setState(() {
+        if (pickup != null) _pickup = pickup;
+        if (delivery != null) _delivery = delivery;
+      });
+      _persistSnapshot();
+    }
+  }
+
+  /// The persisted category is lightweight (no vehicules list). Swap in
+  /// the full live category + matching vehicle so the vehicle step is
+  /// fully functional if the client navigates back to it.
+  Future<void> _reconcileCategoryFromApi() async {
+    final selected = _selectedCategory;
+    if (selected == null) return;
+    try {
+      final categories = await BookingApiService.getVehicleCategories();
+      if (!mounted) return;
+
+      VehicleCategory? full;
+      for (final c in categories) {
+        if (c.id == selected.id) {
+          full = c;
+          break;
+        }
+      }
+      if (full == null) return;
+
+      ApiVehicle? vehicle;
+      final wantedId = _selectedApiVehicle?.id;
+      if (wantedId != null) {
+        for (final v in full.vehicules) {
+          if (v.id == wantedId) {
+            vehicle = v;
+            break;
+          }
+        }
+      }
+
+      setState(() {
+        _selectedCategory = full;
+        if (vehicle != null) _selectedApiVehicle = vehicle;
+      });
+      _persistSnapshot();
+    } catch (e) {
+      print('[HomeScreen] Category reconcile skipped: $e');
+    }
+  }
+
+  /// Single persistence entry point — full snapshot, or clear when the
+  /// booking is no longer valid.
+  void _persistSnapshot() {
+    final order = _orderResponse;
+    final pickup = _pickup;
+    final delivery = _delivery;
+    if (order == null || pickup == null || delivery == null) {
+      ActiveOrderStorage.clear();
+      return;
+    }
+    ActiveOrderStorage.save(ActiveOrderSnapshot(
+      order: order,
+      pickup: pickup,
+      delivery: delivery,
+      category: _selectedCategory,
+      apiVehicle: _selectedApiVehicle,
+      fragilityLevel: _fragilityLevel,
+      priceAccepted: _priceAccepted,
+    ));
   }
 
   Future<void> _onOrderAccepted(Map<String, dynamic> data) async {
     try {
       print('[HomeScreen] 🚗 Driver accepted order via Socket!');
       print('[HomeScreen] Payload: $data');
-
       final orderId =
-          data['orderId']?.toString() ??
-          data['metadata']?['orderId']?.toString();
+          data['orderId']?.toString() ?? data['metadata']?['orderId']?.toString();
       final driverId =
-          data['driverId']?.toString() ??
-          data['metadata']?['driverId']?.toString();
+          data['driverId']?.toString() ?? data['metadata']?['driverId']?.toString();
 
       if (orderId == null || orderId.isEmpty) {
         print('[HomeScreen] No orderId in socket payload');
         return;
       }
 
-      // Only act if this socket belongs to our active order
       if (_orderResponse?.id == orderId) {
         _stopFallbackPolling();
-
         try {
-          // 1. Try to refresh from API first
           final order = await BookingApiService.getOrderById(orderId);
           print('[HomeScreen] Refreshed order from API: ${order.status}');
           await _handleDriverAssigned(order);
         } catch (e) {
-          // 2. API failed (likely 403) → use socket data as fallback
           print('[HomeScreen] API refresh failed ($e). Using socket fallback.');
           if (_orderResponse != null && mounted) {
             final updatedOrder = _orderResponse!.copyWith(
@@ -211,11 +347,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
   }
 
-  // ── NEW: Fallback polling (ping) every 8s ──
+  // ── Fallback polling (ping) every 8s ──
   void _startFallbackPolling(String orderId) {
     _stopFallbackPolling();
     print('[HomeScreen] ▶ Fallback polling started for order: $orderId');
-
     _fallbackPollTimer = Timer.periodic(const Duration(seconds: 8), (_) async {
       if (!mounted || _orderResponse == null) {
         _stopFallbackPolling();
@@ -228,8 +363,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       }
       await _pollOrderForDriverAssignment(orderId);
     });
-
-    // Immediate first poll
     Future.delayed(Duration.zero, () => _pollOrderForDriverAssignment(orderId));
   }
 
@@ -244,19 +377,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Future<void> _pollOrderForDriverAssignment(String orderId) async {
     try {
       final order = await BookingApiService.getOrderById(orderId);
-      print(
-        '[HomeScreen] Fallback poll — status: ${order.status}, driverId: ${order.driverId}',
-      );
+      print('[HomeScreen] Fallback poll — status: ${order.status}, '
+          'driverId: ${order.driverId}');
 
-      // Clear if order is finished
-      if (order.status == 'COMPLETED' ||
-          order.status == 'DELIVERED' ||
-          order.status == 'CANCELLED') {
+      final status = order.status.toUpperCase();
+
+      // Terminal → the booking is over, reset cleanly.
+      if (status == 'COMPLETED' ||
+          status == 'CANCELLED' ||
+          status == 'REJECTED' ||
+          status == 'EXPIRED') {
         _stopFallbackPolling();
-        SharedPreferences.getInstance().then(
-          (prefs) => prefs.remove('active_order'),
-        );
         if (mounted) _onReset();
+        return;
+      }
+
+      // FIX: DELIVERED must NOT wipe the flow — the client still has to
+      // confirm receipt. Push it so BookingSheet shows the delivered UI.
+      if (status == 'DELIVERED') {
+        _stopFallbackPolling();
+        if (mounted) {
+          setState(() => _orderResponse = order);
+          _persistSnapshot();
+        }
         return;
       }
 
@@ -267,9 +410,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       }
     } on BookingApiException catch (e) {
       if (e.statusCode == 403) {
-        print(
-          '[HomeScreen] Fallback poll — 403 Forbidden (client token may not read assigned order). Retrying...',
-        );
+        print('[HomeScreen] Fallback poll — 403 Forbidden. Retrying...');
       } else {
         print('[HomeScreen] Fallback poll — API error: ${e.userMessage}');
       }
@@ -278,10 +419,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
   }
 
-  // ── NEW: Centralized driver assignment handler ──
+  // ── Centralized driver assignment handler ──
   Future<void> _handleDriverAssigned(OrderResponse order) async {
     if (order.driverId == null) return;
     print('[HomeScreen] Handling driver assigned: ${order.driverId}');
+
     DriverProfile? profile;
     try {
       profile = await BookingApiService.getDriverProfile(order.driverId!);
@@ -289,45 +431,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     } catch (e) {
       print('[HomeScreen] Failed to load driver profile: $e');
     }
+
     DriverLocation? location;
     try {
       location = await BookingApiService.getDriverLocation(order.driverId!);
-      print(
-        '[HomeScreen] Driver location: ${location?.latitude}, ${location?.longitude}',
-      );
+      print('[HomeScreen] Driver location: '
+          '${location?.latitude}, ${location?.longitude}');
     } catch (e) {
       print('[HomeScreen] Failed to load driver location: $e');
     }
+
     if (mounted) {
       setState(() {
         _orderResponse = order;
         if (location != null) {
           _driverPosition = location.latLng;
         }
-        // ── 4b: driver identity for the avatar map marker ──
         _driverName = profile?.displayName;
-        // FREE deterministic avatar (DiceBear — open-source, no API key,
-        // stable per driver). Replace with your backend's real driver
-        // photo URL once the profile exposes one.
         _driverAvatarUrl =
             'https://api.dicebear.com/9.x/adventurer/png?seed=${order.driverId}';
+        _priceAccepted = true;
+        _resumeDriverSearch = false;
       });
-
-      // Update saved state to ensure it persists across navigation
-      SharedPreferences.getInstance().then((prefs) {
-        prefs.setString(
-          'active_order',
-          jsonEncode({
-            'id': order.id,
-            'pickupLat': order.pickupLat,
-            'pickupLng': order.pickupLng,
-            'dropoffLat': order.dropoffLat,
-            'dropoffLng': order.dropoffLng,
-            'status': order.status,
-            'driverId': order.driverId,
-          }),
-        );
-      });
+      _persistSnapshot();
     }
   }
 
@@ -335,13 +461,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     try {
       await WebSocketService.connect();
       print('[HomeScreen] ✅ Client socket (TCS) connected');
-
       await NotificationService.instance.initialize();
       print('[HomeScreen] ✅ Notification service (TNOT) connected');
-
-      _notificationSub = NotificationService.instance.historyStream.listen((
-        history,
-      ) {
+      _notificationSub =
+          NotificationService.instance.historyStream.listen((history) {
         if (!mounted) return;
         setState(() {
           _unreadNotificationCount =
@@ -364,7 +487,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       });
       return;
     }
-
     final firstName = await UserService.getFirstName();
     if (mounted) {
       setState(() {
@@ -382,7 +504,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   // ── Booking Flow Handlers ──
-
   void _onPickupChanged(LocationPlace? place) {
     setState(() {
       _pickup = place;
@@ -393,8 +514,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _fragilityLevel = null;
         _orderResponse = null;
         _driverPosition = null;
+        _priceAccepted = false;
+        _resumeDriverSearch = false;
       }
     });
+    _persistSnapshot();
     _maybeUpdateRoute();
   }
 
@@ -408,8 +532,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _fragilityLevel = null;
         _orderResponse = null;
         _driverPosition = null;
+        _priceAccepted = false;
+        _resumeDriverSearch = false;
       }
     });
+    _persistSnapshot();
     _maybeUpdateRoute();
   }
 
@@ -422,15 +549,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       }
       return;
     }
-
     final route = await fetchRealRoute(
       _pickup!.latLng,
       _delivery!.latLng,
       _kGoogleApiKey,
     );
-
     if (!mounted) return;
-
     setState(() {
       _routePoints = route;
     });
@@ -443,44 +567,51 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       if (category == null) {
         _orderResponse = null;
         _driverPosition = null;
+        _priceAccepted = false;
+        _resumeDriverSearch = false;
       }
     });
+    _persistSnapshot();
   }
 
   void _onApiVehicleSelected(ApiVehicle? vehicle) {
     setState(() => _selectedApiVehicle = vehicle);
+    _persistSnapshot();
   }
 
   void _onFragilitySelected(int? level) {
     setState(() => _fragilityLevel = level);
+    _persistSnapshot();
   }
 
   void _onOrderResponse(OrderResponse? response) {
-    setState(() => _orderResponse = response);
+    setState(() {
+      _orderResponse = response;
+      if (response == null) {
+        _priceAccepted = false;
+        _resumeDriverSearch = false;
+      } else {
+        final status = response.status.toUpperCase();
+        final hasDriver =
+            response.driverId != null && response.driverId!.isNotEmpty;
+        if (hasDriver ||
+            status == 'DRIVER_ASSIGNED' ||
+            status == 'DELIVERED' ||
+            status == 'IN_PROGRESS' ||
+            status == 'IN_TRANSIT') {
+          _priceAccepted = true;
+          _resumeDriverSearch = false;
+        }
+      }
+    });
+    _persistSnapshot();
+
     if (response != null) {
-      SharedPreferences.getInstance().then((prefs) {
-        prefs.setString(
-          'active_order',
-          jsonEncode({
-            'id': response.id,
-            'pickupLat': response.pickupLat,
-            'pickupLng': response.pickupLng,
-            'dropoffLat': response.dropoffLat,
-            'dropoffLng': response.dropoffLng,
-            'status': response.status,
-            'driverId': response.driverId,
-          }),
-        );
-      });
       if (response.driverId == null && response.status != 'DRIVER_ASSIGNED') {
         _startFallbackPolling(response.id);
       } else {
         _stopFallbackPolling();
       }
-    } else {
-      SharedPreferences.getInstance().then((prefs) {
-        prefs.remove('active_order');
-      });
     }
   }
 
@@ -494,7 +625,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   void _onConfirmBooking() {
     HapticFeedback.mediumImpact();
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      // The client just confirmed the price → persist the flow stage so
+      // a restart resumes at "Searching for driver", not at pricing.
+      _priceAccepted = true;
+      _resumeDriverSearch = false;
+    });
+    _persistSnapshot();
     Future.delayed(const Duration(seconds: 2), () {
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -514,15 +652,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       _routePoints = [];
       _showUserLocationOnMap = false;
       _driverPosition = null;
-      _driverName = null; // ← 4c ADD
-      _driverAvatarUrl = null; // ← 4c ADD
+      _driverName = null;
+      _driverAvatarUrl = null;
+      _priceAccepted = false;
+      _resumeDriverSearch = false;
     });
-    SharedPreferences.getInstance().then((prefs) {
-      prefs.remove('active_order');
-    });
+    ActiveOrderStorage.clear();
   }
-
-
 
   @override
   void dispose() {
@@ -549,14 +685,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               pickup: _pickup,
               delivery: _delivery,
               routePoints:
-                  _pickup != null &&
-                          _delivery != null &&
-                          _routePoints.isNotEmpty
+                  _pickup != null && _delivery != null && _routePoints.isNotEmpty
                       ? _routePoints
                       : null,
               driverPosition: _driverPosition,
-              driverName: _driverName, // ← 4c ADD
-              driverAvatarUrl: _driverAvatarUrl, // ← 4c ADD
+              driverName: _driverName,
+              driverAvatarUrl: _driverAvatarUrl,
               showUserLocation: _showUserLocationOnMap,
             ),
           ),
@@ -579,6 +713,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               selectedApiVehicle: _selectedApiVehicle,
               fragilityLevel: _fragilityLevel,
               orderResponse: _orderResponse,
+              resumeDriverSearch: _resumeDriverSearch, // ← NEW
               onPickupChanged: _onPickupChanged,
               onDeliveryChanged: _onDeliveryChanged,
               onCategorySelected: _onCategorySelected,

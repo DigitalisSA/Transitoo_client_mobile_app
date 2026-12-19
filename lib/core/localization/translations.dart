@@ -1,6 +1,5 @@
 // lib/core/localization/translations.dart
 // All translation strings organized by namespace for scalability.
-
 class Translations {
   Translations._();
 
@@ -14,6 +13,7 @@ class Translations {
     },
     'common': {
       'cancel': 'Cancel',
+      'total': 'Total',
       'all': 'All',
       'save': 'Save',
       'done': 'Done',
@@ -154,13 +154,24 @@ class Translations {
       'welcomeSubtitle':
           'Transport your furniture, appliances, and cargo safely across the city with verified drivers and real-time tracking.',
       'begin': 'Begin',
+      'noDriverAcceptedTitle': 'No driver has accepted your order yet',
+      'noDriverAcceptedSubtitle':
+          'You can resend the request to broadcast it again to nearby drivers.',
+      'resendRequest': 'Resend Request',
+      'resendIn': 'Resend option in {time}',
+      'tripProgress': 'Trip Progress',
+      'stageAccepted': 'Accepted',
+      'stageToPickup': 'To Pickup',
+      'stagePickedUp': 'Picked Up',
+      'stageToDropoff': 'To Drop-off',
+      'stageDelivered': 'Delivered',
       'tapToStart': 'Tap to start your booking',
       'whereGoing': 'Where are you going?',
-      'enterLocations': 'Enter pickup and delivery locations',
-      'pickup': 'Pickup',
-      'delivery': 'Delivery',
-      'pickupHint': 'Enter pickup location',
-      'deliveryHint': 'Enter delivery location',
+      'enterLocations': 'Where do we pick up and deliver your goods?', // ← updated
+      'pickup': 'Pick-up point', // ← updated
+      'delivery': 'Drop-off point', // ← updated
+      'pickupHint': 'Where should the driver pick up your goods?', // ← updated
+      'deliveryHint': 'Where should the driver take your goods?', // ← updated
       'detectingLocation': 'Detecting location...',
       'currentLocation': 'Current Location',
       'locationError': 'Could not get location: {error}',
@@ -179,15 +190,23 @@ class Translations {
       'continueVehicle': 'Continue',
       'continueFragility': 'Continue',
       'continuePricing': 'Continue',
-      'fragilityTitle': 'How fragile is your cargo?',
-      'fragilitySubtitle': 'Slide to indicate the fragility level',
-      'fragility0': 'No special handling needed',
-      'fragility1': 'Low fragility — standard care',
-      'fragility2': 'Moderate — handle with care',
-      'fragility3': 'High — extra padding required',
-      'fragility4': 'Extreme — specialized transport',
-      'verySturdy': 'Very sturdy',
-      'extremelyFragile': 'Extremely fragile',
+      'fragilityTitle': 'Can your goods break easily?', // ← updated
+      'fragilitySubtitle':
+          'Move the slider to tell the driver how carefully to handle your goods.', // ← updated
+      'fragilityExplainTitle': 'What does "fragile" mean?', // ← NEW
+      'fragilityExplainStrong':
+          'Strong = does not break easily — wood, metal, plastic.', // ← NEW
+      'fragilityExplainFragile':
+          'Fragile = breaks easily — glass, mirror, TV.', // ← NEW
+      'fragilitySlideDirections':
+          'Slide left if strong, right if fragile', // ← NEW
+      'fragility0': 'Not fragile — cannot break easily', // ← updated
+      'fragility1': 'A little fragile — normal care is enough', // ← updated
+      'fragility2': 'Quite fragile — handle with care', // ← updated
+      'fragility3': 'Very fragile — needs extra protection', // ← updated
+      'fragility4': 'Extremely fragile — like glass, maximum care', // ← updated
+      'verySturdy': 'Strong', // ← updated
+      'extremelyFragile': 'Fragile', // ← updated
       'fragilitySurcharge': 'Fragility surcharge',
       'surchargeDesc': '+{percent}% added to base price',
       'confirmBooking': 'Confirm your booking',
@@ -221,7 +240,6 @@ class Translations {
       'fragilityLevel': 'Fragility Level',
       'offeredPrice': 'Offered Price',
       'driverWillNotify': 'You\'ll be notified as soon as a driver accepts.',
-
       'bookingSteps': [
         'Choose Vehicle',
         'Select Driver',
@@ -233,8 +251,8 @@ class Translations {
       'searchPlaceholder': 'Search by ID, location, or item...',
       'bookingHistory': 'Booking History',
       'totalBookings': '{count} total bookings',
-      'pickupLabel': 'Pickup',
-      'deliveryLabel': 'Delivery',
+      'pickupLabel': 'Pick-up point', // ← updated
+      'deliveryLabel': 'Drop-off point', // ← updated
       'itemType': 'Item Type',
       'truckType': 'Truck Type',
       'noBookings': 'No bookings found',
@@ -243,7 +261,6 @@ class Translations {
       'savingsReduceItems': 'Reduce item count',
       'savingsSmallerVehicle': 'Use a smaller vehicle',
       'savingsFlexibleTime': 'Flexible pickup time',
-      // ── NEW: delivery completion / rating / previously hardcoded strings ──
       'cancelOrder': 'Cancel Order',
       'cancelOrderSubtitle': 'Please select a reason for cancelling this order',
       'confirmCancellation': 'Confirm Cancellation',
@@ -260,11 +277,11 @@ class Translations {
       'approveToConfirm': 'Approve order',
       'confirmWithPrice': 'Confirm — {price}',
       'securePaymentNote': 'Secure payment • Free cancellation',
-      'fragilityTag0': 'Standard',
-      'fragilityTag1': 'Low',
-      'fragilityTag2': 'Moderate',
-      'fragilityTag3': 'High',
-      'fragilityTag4': 'Extreme',
+      'fragilityTag0': 'Not fragile', // ← updated
+      'fragilityTag1': 'A little fragile', // ← updated
+      'fragilityTag2': 'Fragile', // ← updated
+      'fragilityTag3': 'Very fragile', // ← updated
+      'fragilityTag4': 'Extremely fragile', // ← updated
       'gettingLocation': 'Getting your location...',
       'yourCurrentLocation': 'Your Current Location',
       'driverAssignedBadge': 'Driver assigned',
@@ -301,11 +318,18 @@ class Translations {
       'ratingSubmitted': 'Thanks for your rating!',
       'ratingSubmitError': 'Could not submit the rating: {error}',
       'ratingMissingDriver': 'Driver information is missing for this order.',
+      'noDriversAvailableTitle': 'No drivers available',
+      'noDriversAvailableMessage':
+          'There are no drivers available near your location right now. Please try again in a few minutes.',
+      'noDriversAvailableHint':
+          'You can come back later — your booking details were not saved.',
+      'tryAgainLater': 'Try Again Later',
+      'goBackToEdit': 'Back to Booking',
     },
     'map': {
       'yourLocation': 'Your Location',
-      'pickup': 'Pickup',
-      'delivery': 'Delivery',
+      'pickup': 'Pick-up', // ← updated
+      'delivery': 'Drop-off', // ← updated
       'accuracy': 'Accuracy',
       'driver': 'Driver',
       'searchLimit': 'Search limit reached. Enter location manually.',
@@ -486,6 +510,8 @@ class Translations {
       'cancel': 'Annuler',
       'save': 'Enregistrer',
       'done': 'Terminé',
+      'total': 'Total',
+      'all': 'Tous', // ← NEW (was missing in FR)
       'next': 'Suivant',
       'back': 'Retour',
       'edit': 'Modifier',
@@ -496,6 +522,7 @@ class Translations {
       'loading': 'Chargement...',
       'error': 'Erreur',
       'success': 'Succès',
+      'step': 'Étape {current}/{total}', // ← NEW (was missing in FR)
       'warning': 'Attention',
       'yes': 'Oui',
       'no': 'Non',
@@ -552,7 +579,7 @@ class Translations {
       'setupSubtitle':
           'Veuillez fournir votre nom et une photo de profil optionnelle',
       'addPhoto': 'Ajouter une photo',
-      'title': 'Profil', // ← NEW
+      'title': 'Profil',
       'verifiedClientShort': 'Client vérifié',
       'firstName': 'Prénom',
       'firstNameHint': 'ex. Fotso',
@@ -596,6 +623,9 @@ class Translations {
       'contactSupport': 'Contacter le support',
       'termsOfService': 'Conditions d\'utilisation',
       'privacyPolicy': 'Politique de confidentialité',
+      'personal': 'Personnel', // ← NEW (was missing in FR)
+      'privacy': 'Confidentialité', // ← NEW (was missing in FR)
+      'terms': 'Conditions', // ← NEW (was missing in FR)
       'signOut': 'Déconnexion',
       'signOutTitle': 'Déconnexion',
       'signOutConfirm': 'Êtes-vous sûr de vouloir vous déconnecter ?',
@@ -613,7 +643,6 @@ class Translations {
       'greetingEvening': 'Bonsoir',
       'welcome': 'Bienvenue',
       'menu': 'Menu',
-
       'notifications': 'Notifications',
     },
     'booking': {
@@ -621,13 +650,27 @@ class Translations {
       'welcomeSubtitle':
           'Transportez vos meubles, appareils et marchandises en toute sécurité dans la ville avec des chauffeurs vérifiés et un suivi en temps réel.',
       'begin': 'Commencer',
+      'noDriverAcceptedTitle': "Aucun chauffeur n'a accepté votre commande",
+      'noDriverAcceptedSubtitle':
+          'Vous pouvez renvoyer la demande pour la diffuser à nouveau aux chauffeurs à proximité.',
+      'resendRequest': 'Renvoyer la demande',
+      'resendIn': 'Renvoi dans {time}',
+      'tripProgress': 'Progression du trajet',
+      'stageAccepted': 'Accepté',
+      'stageToPickup': 'Vers enlèvement',
+      'stagePickedUp': 'Récupéré',
+      'stageToDropoff': 'Vers livraison',
+      'stageDelivered': 'Livré',
       'tapToStart': 'Appuyez pour commencer votre réservation',
       'whereGoing': 'Où allez-vous ?',
-      'enterLocations': 'Entrez les lieux de prise en charge et de livraison',
-      'pickup': 'Prise en charge',
-      'delivery': 'Livraison',
-      'pickupHint': 'Entrez le lieu de prise en charge',
-      'deliveryHint': 'Entrez le lieu de livraison',
+      'enterLocations':
+          'Où récupérer vos affaires, et où les déposer ?', // ← updated
+      'pickup': 'Point de départ', // ← updated
+      'delivery': 'Point d\'arrivée', // ← updated
+      'pickupHint':
+          'Où le chauffeur doit-il chercher vos affaires ?', // ← updated
+      'deliveryHint':
+          'Où le chauffeur doit-il déposer vos affaires ?', // ← updated
       'detectingLocation': 'Détection de la localisation...',
       'currentLocation': 'Localisation actuelle',
       'locationError': 'Impossible d\'obtenir la localisation : {error}',
@@ -635,7 +678,91 @@ class Translations {
       'selectVehicle': 'Sélectionnez la meilleure option pour votre cargo',
       'editRoute': 'Retour',
       'capacity': 'Capacité',
-      // ── NOUVEAU : fin de livraison / notation / textes non traduits ──
+      'bestFor': 'Idéal pour',
+      'addItems': 'Ajouter des articles', // ← NEW (was missing in FR)
+      'items': 'Articles', // ← NEW (was missing in FR)
+      'reviewPrice': 'Vérifier le prix', // ← NEW (was missing in FR)
+      'price': 'Prix', // ← NEW (was missing in FR)
+      'couldNotLaunchCall':
+          'Impossible de lancer l\'appel', // ← NEW (was missing in FR)
+      'couldNotGetLocation':
+          'Impossible d\'obtenir la localisation : {error}', // ← NEW (was missing in FR)
+      'suitableItems': 'Articles adaptés',
+      'continueVehicle': 'Continuer',
+      'continueFragility': 'Continuer',
+      'continuePricing': 'Continuer vers le prix',
+      'fragilityTitle':
+          'Vos affaires peuvent-elles se casser facilement ?', // ← updated
+      'fragilitySubtitle':
+          'Déplacez le curseur pour dire au chauffeur comment manipuler vos affaires.', // ← updated
+      'fragilityExplainTitle': 'Que veut dire « fragile » ?', // ← NEW
+      'fragilityExplainStrong':
+          'Solide = ne se casse pas facilement — bois, métal, plastique.', // ← NEW
+      'fragilityExplainFragile':
+          'Fragile = se casse facilement — verre, miroir, télé.', // ← NEW
+      'fragilitySlideDirections':
+          'Glissez à gauche si solide, à droite si fragile', // ← NEW
+      'fragility0': 'Pas fragile — ne se casse pas facilement', // ← updated
+      'fragility1': 'Un peu fragile — attention normale suffit', // ← updated
+      'fragility2': 'Assez fragile — à manipuler avec soin', // ← updated
+      'fragility3': 'Très fragile — protection renforcée nécessaire', // ← updated
+      'fragility4': 'Extrêmement fragile — comme du verre, soin maximal', // ← updated
+      'verySturdy': 'Solide', // ← updated
+      'extremelyFragile': 'Fragile', // ← updated
+      'fragilitySurcharge': 'Supplément fragilité',
+      'surchargeDesc': '+{percent}% ajouté au prix de base',
+      'confirmBooking': 'Confirmez votre réservation',
+      'reviewDetails': 'Vérifiez les détails avant de confirmer',
+      'estimatedPrice': 'Prix estimé',
+      'priceBreakdown': 'Détail du prix',
+      'baseFare': 'Tarif de base',
+      'distance': 'Distance',
+      'distanceKm': 'Distance ({km} km)',
+      'serviceFee': 'Frais de service',
+      'driverAssigned': 'Chauffeur trouvé',
+      'callDriver': 'Appeler le chauffeur',
+      'cancelBooking': 'Annuler',
+      'driverEta': 'Arrivée estimée',
+      'driverDistance': 'de distance',
+      'trips': 'courses',
+      'noDrivers': 'Aucun chauffeur disponible pour ce véhicule',
+      'stepRoute': 'Itinéraire',
+      'stepVehicle': 'Véhicule',
+      'stepFragility': 'Fragilité',
+      'stepPrice': 'Prix',
+      'driverSearching': 'Recherche de chauffeur',
+      'requestSentToDrivers':
+          'Votre demande a été envoyée à tous les chauffeurs à proximité',
+      'waitingForDriverConfirm':
+          'Veuillez attendre qu\'un chauffeur confirme votre demande.',
+      'yourRequestDetails': 'Détails de votre demande',
+      'route': 'Itinéraire',
+      'estimatedDuration': 'Durée estimée',
+      'vehicleType': 'Type de véhicule',
+      'fragilityLevel': 'Niveau de fragilité',
+      'offeredPrice': 'Prix proposé',
+      'driverWillNotify': 'Vous serez notifié dès qu\'un chauffeur acceptera.',
+      'bookingSteps': [
+        'Choisir le véhicule',
+        'Sélectionner le chauffeur',
+        'Ajouter des articles',
+        'Vérifier le prix',
+        'Confirmer',
+      ],
+      'bookingConfirmed': 'Réservation confirmée ! 🎉',
+      'searchPlaceholder': 'Rechercher par ID, lieu ou article...',
+      'bookingHistory': 'Historique des réservations',
+      'totalBookings': '{count} réservations au total',
+      'pickupLabel': 'Point de départ', // ← updated
+      'deliveryLabel': 'Point d\'arrivée', // ← updated
+      'itemType': 'Type d\'article',
+      'truckType': 'Type de camion',
+      'noBookings': 'Aucune réservation trouvée',
+      'adjustFilters': 'Essayez d\'ajuster vos filtres ou votre recherche',
+      'savingsCloserDriver': 'Choisir un chauffeur plus proche',
+      'savingsReduceItems': 'Réduire le nombre d\'articles',
+      'savingsSmallerVehicle': 'Utiliser un véhicule plus petit',
+      'savingsFlexibleTime': 'Horaire de prise en charge flexible',
       'cancelOrder': 'Annuler la commande',
       'cancelOrderSubtitle':
           'Veuillez sélectionner un motif d\'annulation de cette commande',
@@ -655,11 +782,11 @@ class Translations {
       'approveToConfirm': 'Approuvez la commande',
       'confirmWithPrice': 'Confirmer — {price}',
       'securePaymentNote': 'Paiement sécurisé • Annulation gratuite',
-      'fragilityTag0': 'Standard',
-      'fragilityTag1': 'Faible',
-      'fragilityTag2': 'Modérée',
-      'fragilityTag3': 'Élevée',
-      'fragilityTag4': 'Extrême',
+      'fragilityTag0': 'Pas fragile', // ← updated
+      'fragilityTag1': 'Un peu fragile', // ← updated
+      'fragilityTag2': 'Fragile', // ← updated
+      'fragilityTag3': 'Très fragile', // ← updated
+      'fragilityTag4': 'Extrêmement fragile', // ← updated
       'gettingLocation': 'Obtention de votre position...',
       'yourCurrentLocation': 'Votre position actuelle',
       'driverAssignedBadge': 'Chauffeur affecté',
@@ -703,81 +830,19 @@ class Translations {
       'ratingSubmitError': 'Impossible d\'envoyer la note : {error}',
       'ratingMissingDriver':
           'Les informations du chauffeur sont manquantes pour cette commande.',
-      'driverSearching': 'Recherche de chauffeur',
-      'requestSentToDrivers':
-          'Votre demande a été envoyée à tous les chauffeurs à proximité',
-      'waitingForDriverConfirm':
-          'Veuillez attendre qu\'un chauffeur confirme votre demande.',
-      'yourRequestDetails': 'Détails de votre demande',
-      'route': 'Itinéraire',
-      'estimatedDuration': 'Durée estimée',
-      'vehicleType': 'Type de véhicule',
-      'fragilityLevel': 'Niveau de fragilité',
-      'offeredPrice': 'Prix proposé',
-      'driverWillNotify': 'Vous serez notifié dès qu\'un chauffeur acceptera.',
-
-      'bestFor': 'Idéal pour',
-      'suitableItems': 'Articles adaptés',
-      'continueVehicle': 'Continuer',
-      'continueFragility': 'Continuer ',
-      'continuePricing': 'Continuer vers le prix',
-      'fragilityTitle': 'Fragilité de votre cargo ?',
-      'fragilitySubtitle':
-          'Faites glisser pour indiquer le niveau de fragilité',
-      'fragility0': 'Aucun traitement spécial nécessaire',
-      'fragility1': 'Faible fragilité — soin standard',
-      'fragility2': 'Modéré — manipuler avec soin',
-      'fragility3': 'Élevé — rembourrage supplémentaire requis',
-      'fragility4': 'Extrême — transport spécialisé',
-      'verySturdy': 'Très solide',
-      'extremelyFragile': 'Extrêmement fragile',
-      'fragilitySurcharge': 'Supplément fragilité',
-      'surchargeDesc': '+{percent}% ajouté au prix de base',
-      'confirmBooking': 'Confirmez votre réservation',
-      'reviewDetails': 'Vérifiez les détails avant de confirmer',
-      'estimatedPrice': 'Prix estimé',
-      'priceBreakdown': 'Détail du prix',
-      'baseFare': 'Tarif de base',
-      'distance': 'Distance',
-      'distanceKm': 'Distance ({km} km)',
-      'serviceFee': 'Frais de service',
-      'driverAssigned': 'Chauffeur trouve',
-      'callDriver': 'Appeler le chauffeur',
-      'cancelBooking': 'Annuler',
-      'driverEta': 'Arrivée estimée',
-      'driverDistance': 'de distance',
-      'trips': 'courses',
-      'noDrivers': 'Aucun chauffeur disponible pour ce véhicule',
-      'stepRoute': 'Itinéraire',
-      'stepVehicle': 'Véhicule',
-      'stepFragility': 'Fragilité',
-      'stepPrice': 'Prix',
-      'bookingSteps': [
-        'Choisir le véhicule',
-        'Sélectionner le chauffeur',
-        'Ajouter des articles',
-        'Vérifier le prix',
-        'Confirmer',
-      ],
-      'bookingConfirmed': 'Réservation confirmée ! 🎉',
-      'searchPlaceholder': 'Rechercher par ID, lieu ou article...',
-      'bookingHistory': 'Historique des réservations',
-      'totalBookings': '{count} réservations au total',
-      'pickupLabel': 'Prise en charge',
-      'deliveryLabel': 'Livraison',
-      'itemType': 'Type d\'article',
-      'truckType': 'Type de camion',
-      'noBookings': 'Aucune réservation trouvée',
-      'adjustFilters': 'Essayez d\'ajuster vos filtres ou votre recherche',
-      'savingsCloserDriver': 'Choisir un chauffeur plus proche',
-      'savingsReduceItems': 'Réduire le nombre d\'articles',
-      'savingsSmallerVehicle': 'Utiliser un véhicule plus petit',
-      'savingsFlexibleTime': 'Horaire de prise en charge flexible',
+      'noDriversAvailableTitle': 'Aucun chauffeur disponible',
+      'noDriversAvailableMessage':
+          'Aucun chauffeur n\'est disponible près de votre position pour le moment. Veuillez réessayer dans quelques minutes.',
+      'noDriversAvailableHint':
+          'Vous pouvez revenir plus tard — les détails de votre réservation n\'ont pas été enregistrés.',
+      'tryAgainLater': 'Réessayer plus tard',
+      'goBackToEdit': 'Retour à la réservation',
     },
     'map': {
       'yourLocation': 'Votre position',
-      'pickup': 'Prise en charge',
-      'delivery': 'Livraison',
+      'pickup': 'Départ', // ← updated
+      'delivery': 'Arrivée', // ← updated
+      'accuracy': 'Précision', // ← NEW (was missing in FR)
       'driver': 'Chauffeur',
       'searchLimit':
           'Limite de recherche atteinte. Entrez la localisation manuellement.',

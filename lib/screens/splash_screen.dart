@@ -1,8 +1,8 @@
 // lib/screens/splash_screen.dart
 // Animated splash with auth state routing.
-
+// AUTH IS PHONE-FIRST (matches the IAM service): users log in with
+// their phone number + SMS OTP, not email.
 import 'package:client_app/core/services/websocket_service.dart';
-import 'package:client_app/screens/email_screen.dart';
 import 'package:flutter/material.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/auth_service.dart';
@@ -31,31 +31,26 @@ class _SplashScreenState extends State<SplashScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     );
-
     _fadeAnimation = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.0, 0.6, curve: Curves.easeOut),
     );
-
     _scaleAnimation = Tween<double>(begin: 0.6, end: 1.0).animate(
       CurvedAnimation(
         parent: _controller,
         curve: const Interval(0.0, 0.7, curve: Curves.easeOutBack),
       ),
     );
-
     _controller.forward();
     _initialize();
   }
 
   Future<void> _initialize() async {
     await Future.delayed(const Duration(seconds: 2));
-
     try {
       final isLoggedIn = await AuthService.isLoggedIn();
       if (!isLoggedIn) {
-        // _goTo(const PhoneNumberScreen());
-        _goTo(const EmailScreen());
+        _goTo(const PhoneNumberScreen());
         return;
       }
 
@@ -64,8 +59,7 @@ class _SplashScreenState extends State<SplashScreen>
 
       if (result['success'] != true) {
         await AuthService.logout();
-        // _goTo(const PhoneNumberScreen());
-        _goTo(const EmailScreen());
+        _goTo(const PhoneNumberScreen());
         return;
       }
 
@@ -83,8 +77,7 @@ class _SplashScreenState extends State<SplashScreen>
     } catch (e) {
       print('[Splash] Session validation failed: $e');
       await AuthService.logout();
-      // _goTo(const PhoneNumberScreen());
-       _goTo(const EmailScreen());
+      _goTo(const PhoneNumberScreen());
     }
   }
 

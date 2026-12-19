@@ -263,6 +263,10 @@ class BookingApiService {
       final decoded = jsonDecode(response.body);
       final rawError = (decoded['error'] ?? decoded['message'] ?? '').toString();
 
+      // NEW: tracks the "no drivers" specific condition so the UI can
+      // show a dedicated panel instead of the generic 500/503 snackbar.
+      bool isNoDrivers = false;
+
       switch (response.statusCode) {
         case 400:
           if (rawError.toLowerCase().contains('vehicle')) {
@@ -298,7 +302,25 @@ class BookingApiService {
         case 500:
         case 502:
         case 503:
-          userMessage = 'Something went wrong on our end. Please try again in a few moments.';
+          // ── NEW: detect the "no available drivers" condition sent by
+          //    the price-service. The backend returns this when the
+          //    order could not be created because no drivers are
+          //    online near the pickup location. We surface it with a
+          //    dedicated, friendlier message + the isNoDriversAvailable
+          //    flag so the UI can render a clear "try again later"
+          //    panel instead of the generic "something went wrong".
+          final lower = rawError.toLowerCase();
+          if (lower.contains('no available drivers') ||
+              lower.contains('no drivers found') ||
+              lower.contains('no eligible drivers') ||
+              lower.contains('no drivers available') ||
+              lower.contains('available drivers found')) {
+            userMessage =
+                'No drivers are currently available near your location. Please try again later.';
+            isNoDrivers = true;
+          } else {
+            userMessage = 'Something went wrong on our end. Please try again in a few moments.';
+          }
           break;
         default:
           userMessage = 'Could not create your booking (error ${response.statusCode}). Please try again.';
@@ -308,6 +330,7 @@ class BookingApiService {
         userMessage,
         statusCode: response.statusCode,
         rawError: rawError,
+        isNoDriversAvailable: isNoDrivers,
       );
     } catch (e) {
       if (e is BookingApiException) rethrow;
@@ -612,7 +635,14 @@ class BookingApiException implements Exception {
   final int? statusCode;
   final String? rawError;
 
-  BookingApiException(this.userMessage, {this.statusCode, this.rawError});
+  final bool isNoDriversAvailable;
+
+  BookingApiException(
+    this.userMessage, {
+    this.statusCode,
+    this.rawError,
+    this.isNoDriversAvailable = false,
+  });
 
   @override
   String toString() => userMessage;

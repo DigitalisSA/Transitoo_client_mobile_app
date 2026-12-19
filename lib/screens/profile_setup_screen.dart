@@ -1,13 +1,17 @@
 // lib/screens/profile_setup_screen.dart
 // WhatsApp-style "Profile Info" screen for first-time users.
-
+// UPDATED:
+//  - Username field REMOVED.
+//  - Phone is the VERIFIED login identity (from the OTP flow) → shown
+//    read-only, never re-sent (editing it here would overwrite the
+//    verified number with an unverified one).
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/auth_service.dart';
+import '../core/services/user_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/widgets/custom_button.dart';
@@ -23,11 +27,10 @@ class ProfileSetupScreen extends StatefulWidget {
 class _ProfileSetupScreenState extends State<ProfileSetupScreen>
     with SingleTickerProviderStateMixin {
   final _firstNameController = TextEditingController();
-  final _usernameController = TextEditingController();
-  final _phoneController = TextEditingController(); // NEW
 
   File? _avatarFile;
   String? _avatarUrl;
+  String? _verifiedPhone;
   bool _isLoading = false;
 
   static const String _defaultAvatar = 'assets/images/default_avatar.webp';
@@ -47,13 +50,19 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
       curve: Curves.easeOut,
     );
     _animController.forward();
+    _loadVerifiedPhone();
+  }
+
+  Future<void> _loadVerifiedPhone() async {
+    final phone = await UserService.getPhone();
+    if (mounted) {
+      setState(() => _verifiedPhone = phone);
+    }
   }
 
   @override
   void dispose() {
     _firstNameController.dispose();
-    _usernameController.dispose();
-    _phoneController.dispose(); // NEW
     _animController.dispose();
     super.dispose();
   }
@@ -74,47 +83,27 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
     }
   }
 
-  /// Basic phone check: optional field, but if filled must look like a phone.
-  bool _isValidPhone(String phone) {
-    if (phone.isEmpty) return true; // optional
-    // Allow +, digits, spaces, dashes; require at least 8 digits
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 8) return false;
-    return RegExp(r'^[\d\s\-\+\(\)]+$').hasMatch(phone);
-  }
-
   Future<void> _handleSave() async {
     final l = AppLocalizations.of(context);
     final firstName = _firstNameController.text.trim();
-    final phone = _phoneController.text.trim();
 
     if (firstName.isEmpty) {
-      _showSnackBar(l.t('profile.firstName') + ' *', isError: true);
-      return;
-    }
-
-    if (!_isValidPhone(phone)) {
-      _showSnackBar(
-        l.t('profile.invalidPhone'), // add this key, or use a fixed string
-        isError: true,
-      );
+      _showSnackBar('${l.t('profile.firstName')} *', isError: true);
       return;
     }
 
     setState(() => _isLoading = true);
 
+    // Only the display name is sent — the phone is already stored &
+    // verified server-side by the OTP flow. Username is deprecated.
     final fields = <String, String>{
       'first_name': firstName,
-      if (_usernameController.text.trim().isNotEmpty)
-        'username': _usernameController.text.trim(),
-      if (phone.isNotEmpty) 'phone': phone, // NEW — sent to TCS
     };
 
     final result = await AuthService.updateProfileWithAvatar(
       fields: fields,
       avatarFile: _avatarFile,
     );
-
     setState(() => _isLoading = false);
 
     if (!mounted) return;
@@ -234,8 +223,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
                 ),
                 const SizedBox(height: 40),
 
-                // First name
-                _buildLabel(l.t('profile.firstName') + ' *'),
+                // First name (required)
+                _buildLabel('${l.t('profile.firstName')} *'),
                 const SizedBox(height: 8),
                 _buildTextField(
                   controller: _firstNameController,
@@ -244,31 +233,72 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
                 ),
                 const SizedBox(height: 20),
 
-                // Phone (NEW)
-                _buildLabel(l.t('profile.phoneOptional')),
-                const SizedBox(height: 8),
-                _buildTextField(
-                  controller: _phoneController,
-                  hint: l.t('profile.phoneHint'), // e.g. +237 6XX XXX XXX
-                  icon: LucideIcons.phone,
-                  keyboardType: TextInputType.phone,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(
-                      RegExp(r'[\d\s\-\+\(\)]'),
+                // Verified phone (read-only — it IS the login identity)
+                if (_verifiedPhone != null && _verifiedPhone!.isNotEmpty) ...[
+                  _buildLabel(l.t('profile.phone')),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
                     ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-
-                // Username
-                _buildLabel(l.t('profile.usernameOptional')),
-                const SizedBox(height: 8),
-                _buildTextField(
-                  controller: _usernameController,
-                  hint: l.t('profile.usernameHint'),
-                  icon: LucideIcons.at_sign,
-                ),
-                const SizedBox(height: 40),
+                    decoration: BoxDecoration(
+                      color: AppColors.inputBackground,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.outlineVariant),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          LucideIcons.phone,
+                          color: AppColors.outline,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _verifiedPhone!,
+                            style: AppTypography.bodyMd.copyWith(
+                              color: AppColors.onSurface,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.fleetGreen.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                LucideIcons.circle_check,
+                                size: 13,
+                                color: AppColors.fleetGreen,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                l.t('common.verified'),
+                                style: AppTypography.labelMd.copyWith(
+                                  color: AppColors.fleetGreen,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+                ] else
+                  const SizedBox(height: 20),
 
                 CustomButton(
                   text: l.t('common.done'),
@@ -302,7 +332,6 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
     required String hint,
     required IconData icon,
     TextInputType keyboardType = TextInputType.text,
-    List<TextInputFormatter>? inputFormatters,
   }) {
     return Container(
       decoration: BoxDecoration(
@@ -313,7 +342,6 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
-        inputFormatters: inputFormatters,
         style: AppTypography.bodyMd.copyWith(color: AppColors.onSurface),
         decoration: InputDecoration(
           hintText: hint,

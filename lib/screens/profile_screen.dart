@@ -1,9 +1,9 @@
 // lib/screens/profile_screen.dart
-
 // Premium CLIENT PROFILE for transport/fleet booking app.
 // High-end UX: layered surfaces, refined motion, avatar editing, booking history.
 // Fully localized with Translations support.
-
+// UPDATED: username removed everywhere; phone is the verified login
+// identity → shown read-only in the edit sheet (never re-sent).
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,7 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import '../core/localization/translations.dart';
 import '../core/services/auth_service.dart';
-import '../core/services/order_service.dart'; // ✅ CHANGED — added
+import '../core/services/order_service.dart';
 import '../core/services/user_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
@@ -19,7 +19,6 @@ import '../core/widgets/main_layout.dart';
 import 'phone_number_screen.dart';
 
 // ─── Models ─────────────────────────────────────────────────────────────
-
 class DeliveryPreferences {
   String preferredTruckType;
   String preferredContact;
@@ -39,7 +38,6 @@ class DeliveryPreferences {
 }
 
 // ─── Screen ─────────────────────────────────────────────────────────────
-
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -70,10 +68,9 @@ class _ProfileScreenState extends State<ProfileScreen>
   String _getNav(String key) => _tNav[key]?.toString() ?? key;
 
   // ── User Data ──
-  String _userId = ''; // ✅ CHANGED — store user ID for order filtering
+  String _userId = '';
   String _firstName = '';
   String _lastName = '';
-  String _username = '';
   String _email = '';
   String _phone = '';
   String? _avatarUrl;
@@ -83,8 +80,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   bool _isVerified = false;
 
   // ── Stats (real data from orders API) ──
-  BookingStats _bookingStats = BookingStats.empty; // ✅ CHANGED
-  bool _isLoadingStats = true; // ✅ CHANGED
+  BookingStats _bookingStats = BookingStats.empty;
+  bool _isLoadingStats = true;
 
   // ── UI State ──
   bool _isLoading = true;
@@ -103,7 +100,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   void initState() {
     super.initState();
-
     _pageController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 500),
@@ -112,12 +108,10 @@ class _ProfileScreenState extends State<ProfileScreen>
       parent: _pageController,
       curve: Curves.easeOutQuart,
     );
-
     _staggerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
     );
-
     _sectionAnimations = List.generate(
       7,
       (index) => CurvedAnimation(
@@ -129,23 +123,20 @@ class _ProfileScreenState extends State<ProfileScreen>
         ),
       ),
     );
-
     _loadUserData();
   }
 
-  // ✅ CHANGED — loads user first, then fetches real order stats
   Future<void> _loadUserData() async {
     setState(() => _isLoading = true);
-
     final result = await AuthService.getCurrentUser();
+
     if (result['success'] == true) {
       final user = result['data']['user'] as Map<String, dynamic>;
       if (mounted) {
         setState(() {
-          _userId = user['id'] ?? ''; // ✅ CHANGED — capture user ID
+          _userId = user['id'] ?? '';
           _firstName = user['first_name'] ?? '';
           _lastName = user['last_name'] ?? '';
-          _username = user['username'] ?? '';
           _email = user['email'] ?? '';
           _phone = user['phone'] ?? '';
           _avatarUrl = user['avatar_url'];
@@ -153,14 +144,10 @@ class _ProfileScreenState extends State<ProfileScreen>
           _isVerified = user['is_verified'] == 1 || user['is_verified'] == true;
           _location = user['location'] ?? '';
           _accountType = user['account_type'] ?? 'Personal';
-          final ms = user['member_since'];
           _isLoading = false;
         });
-
         _pageController.forward();
         _staggerController.forward();
-
-        // ✅ CHANGED — fetch real booking stats after user loads
         _loadBookingStats();
       }
     } else {
@@ -185,28 +172,21 @@ class _ProfileScreenState extends State<ProfileScreen>
           _isVerified = verified;
           _isLoading = false;
         });
-
         _pageController.forward();
         _staggerController.forward();
-
-        // ✅ CHANGED — fetch real booking stats from cached user
         if (_userId.isNotEmpty) _loadBookingStats();
       }
     }
   }
 
-  // ✅ CHANGED — new method to fetch real order stats
   Future<void> _loadBookingStats() async {
     if (_userId.isEmpty) {
       print('[ProfileScreen] No user ID — cannot fetch orders');
       if (mounted) setState(() => _isLoadingStats = false);
       return;
     }
-
     setState(() => _isLoadingStats = true);
-
     final stats = await OrderService.getBookingStatsForUser(_userId);
-
     if (mounted) {
       setState(() {
         _bookingStats = stats;
@@ -227,7 +207,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     return parts.isEmpty ? _getProfile('client') : parts.join(' ');
   }
 
-
   void _showComingSoon(String feature) {
     HapticFeedback.lightImpact();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -242,18 +221,14 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ─── Avatar Handling ────────────────────────────────────────────────────
-
   Future<void> _handleAvatarEdit() async {
     HapticFeedback.mediumImpact();
-
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       backgroundColor: Colors.transparent,
-      builder:
-          (context) =>
-              _AvatarSourceSheet(tProfile: _tProfile, tCommon: _tCommon),
+      builder: (context) =>
+          _AvatarSourceSheet(tProfile: _tProfile, tCommon: _tCommon),
     );
-
     if (source == null) return;
 
     final picker = ImagePicker();
@@ -263,22 +238,18 @@ class _ProfileScreenState extends State<ProfileScreen>
       maxHeight: 512,
       imageQuality: 85,
     );
-
     if (picked == null || !mounted) return;
 
     setState(() => _isUploadingAvatar = true);
-
     await Future.delayed(const Duration(seconds: 1));
 
     final result = await AuthService.updateProfileWithAvatar(
       fields: {},
       avatarFile: File(picked.path),
     );
-
     setState(() => _isUploadingAvatar = false);
 
     if (!mounted) return;
-
     if (result['success'] == true) {
       setState(() => _avatarUrl = result['data']?['user']?['avatar_url']);
       _showSnackBar(_getProfile('avatarUpdated'), isError: false);
@@ -291,13 +262,12 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ─── Profile Edit ───────────────────────────────────────────────────────
-
+  // Username REMOVED. Phone shown read-only (verified login identity —
+  // changing it requires a new OTP verification, not a profile edit).
   Future<void> _showEditProfileSheet() async {
     final firstNameCtrl = TextEditingController(text: _firstName);
     final lastNameCtrl = TextEditingController(text: _lastName);
-    final usernameCtrl = TextEditingController(text: _username);
     final emailCtrl = TextEditingController(text: _email);
-    final phoneCtrl = TextEditingController(text: _phone);
     final locationCtrl = TextEditingController(text: _location);
     final bioCtrl = TextEditingController(text: _bio ?? '');
     final businessCtrl = TextEditingController(
@@ -363,16 +333,15 @@ class _ProfileScreenState extends State<ProfileScreen>
                       const SizedBox(height: 12),
                       _buildEditField(_getProfile('lastName'), lastNameCtrl),
                       const SizedBox(height: 12),
+                      // Phone — read-only (verified via OTP at login)
+                      if (_phone.isNotEmpty) ...[
+                        _buildLockedField(_getProfile('phone'), _phone),
+                        const SizedBox(height: 12),
+                      ],
                       _buildEditField(
                         _getProfile('email'),
                         emailCtrl,
                         keyboardType: TextInputType.emailAddress,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildEditField(
-                        _getProfile('phone'),
-                        phoneCtrl,
-                        keyboardType: TextInputType.phone,
                       ),
                       const SizedBox(height: 12),
                       _buildEditField(_getProfile('bio'), bioCtrl, maxLines: 3),
@@ -386,49 +355,42 @@ class _ProfileScreenState extends State<ProfileScreen>
                         width: double.infinity,
                         height: 56,
                         child: ElevatedButton(
-                          onPressed:
-                              _isSaving
-                                  ? null
-                                  : () async {
-                                    setModalState(() => _isSaving = true);
-                                    final fields = <String, String>{
-                                      'first_name': firstNameCtrl.text.trim(),
-                                      'last_name': lastNameCtrl.text.trim(),
-                                      'username': usernameCtrl.text.trim(),
-                                      if (emailCtrl.text.trim().isNotEmpty)
-                                        'email': emailCtrl.text.trim(),
-                                      if (phoneCtrl.text.trim().isNotEmpty)
-                                        'phone': phoneCtrl.text.trim(),
-                                      if (locationCtrl.text.trim().isNotEmpty)
-                                        'location': locationCtrl.text.trim(),
-                                      if (bioCtrl.text.trim().isNotEmpty)
-                                        'bio': bioCtrl.text.trim(),
-                                      if (businessCtrl.text.trim().isNotEmpty)
-                                        'account_type': 'Business',
-                                    };
-
-                                    final result =
-                                        await AuthService.updateProfileWithAvatar(
-                                          fields: fields,
-                                        );
-
-                                    setModalState(() => _isSaving = false);
-
-                                    if (result['success'] == true) {
-                                      Navigator.pop(context);
-                                      await _loadUserData();
-                                      _showSnackBar(
-                                        _getProfile('profileUpdated'),
-                                        isError: false,
-                                      );
-                                    } else {
-                                      _showSnackBar(
-                                        result['message'] ??
-                                            _getProfile('updateFailed'),
-                                        isError: true,
-                                      );
-                                    }
-                                  },
+                          onPressed: _isSaving
+                              ? null
+                              : () async {
+                                  setModalState(() => _isSaving = true);
+                                  final fields = <String, String>{
+                                    'first_name': firstNameCtrl.text.trim(),
+                                    'last_name': lastNameCtrl.text.trim(),
+                                    if (emailCtrl.text.trim().isNotEmpty)
+                                      'email': emailCtrl.text.trim(),
+                                    if (locationCtrl.text.trim().isNotEmpty)
+                                      'location': locationCtrl.text.trim(),
+                                    if (bioCtrl.text.trim().isNotEmpty)
+                                      'bio': bioCtrl.text.trim(),
+                                    if (businessCtrl.text.trim().isNotEmpty)
+                                      'account_type': 'Business',
+                                  };
+                                  final result =
+                                      await AuthService.updateProfileWithAvatar(
+                                    fields: fields,
+                                  );
+                                  setModalState(() => _isSaving = false);
+                                  if (result['success'] == true) {
+                                    Navigator.pop(context);
+                                    await _loadUserData();
+                                    _showSnackBar(
+                                      _getProfile('profileUpdated'),
+                                      isError: false,
+                                    );
+                                  } else {
+                                    _showSnackBar(
+                                      result['message'] ??
+                                          _getProfile('updateFailed'),
+                                      isError: true,
+                                    );
+                                  }
+                                },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.fleetGreen,
                             foregroundColor: Colors.white,
@@ -437,24 +399,23 @@ class _ProfileScreenState extends State<ProfileScreen>
                               borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                          child:
-                              _isSaving
-                                  ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                  : Text(
-                                    _getProfile('saveChanges'),
-                                    style: AppTypography.labelLg.copyWith(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                          child: _isSaving
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
                                   ),
+                                )
+                              : Text(
+                                  _getProfile('saveChanges'),
+                                  style: AppTypography.labelLg.copyWith(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                         ),
                       ),
                     ],
@@ -508,50 +469,90 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  // ─── Logout ─────────────────────────────────────────────────────────────
-
-  Future<void> _handleLogout() async {
-    HapticFeedback.mediumImpact();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder:
-          (context) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            title: Text(
-              _getProfile('signOutTitle'),
-              style: AppTypography.headlineMd.copyWith(fontSize: 20),
-            ),
-            content: Text(
-              _getProfile('signOutConfirm'),
-              style: AppTypography.bodyMd,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
+  /// Read-only field for the verified phone (login identity).
+  Widget _buildLockedField(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: AppTypography.labelLg.copyWith(
+            color: AppColors.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
+            fontSize: 13,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: AppColors.inputBackground,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Expanded(
                 child: Text(
-                  _getCommon('cancel'),
-                  style: AppTypography.labelLg.copyWith(
-                    color: AppColors.outline,
+                  value,
+                  style: AppTypography.bodyMd.copyWith(
+                    color: AppColors.onSurface,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              ElevatedButton(
-                onPressed: () => Navigator.of(context).pop(true),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.error,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Text(_getProfile('signOut')),
+              const Icon(
+                LucideIcons.lock,
+                size: 16,
+                color: AppColors.outline,
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+
+  // ─── Logout ─────────────────────────────────────────────────────────────
+  Future<void> _handleLogout() async {
+    HapticFeedback.mediumImpact();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        title: Text(
+          _getProfile('signOutTitle'),
+          style: AppTypography.headlineMd.copyWith(fontSize: 20),
+        ),
+        content: Text(
+          _getProfile('signOutConfirm'),
+          style: AppTypography.bodyMd,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(
+              _getCommon('cancel'),
+              style: AppTypography.labelLg.copyWith(
+                color: AppColors.outline,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(_getProfile('signOut')),
+          ),
+        ],
+      ),
     );
 
     if (confirmed == true) {
@@ -566,7 +567,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ─── Snackbar ───────────────────────────────────────────────────────────
-
   void _showSnackBar(String message, {required bool isError}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -580,8 +580,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ─── Format Helpers ────────────────────────────────────────────────────
-
-  /// Formats a price like 25799.00 → "25,799 XAF"
   String _formatPrice(double price) {
     final parts = price.toStringAsFixed(0).split('');
     final buffer = StringBuffer();
@@ -594,11 +592,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     return '${buffer.toString().split('').reversed.join()} XAF';
   }
 
-  /// Formats distance like 2.335 → "2.3 km"
   String _formatDistance(double km) => '${km.toStringAsFixed(1)} km';
 
   // ─── Build ──────────────────────────────────────────────────────────────
-
   @override
   Widget build(BuildContext context) {
     final locale = Localizations.localeOf(context).languageCode;
@@ -610,21 +606,19 @@ class _ProfileScreenState extends State<ProfileScreen>
     return MainLayout(
       backgroundColor: AppColors.background,
       showTopBar: true,
-      showTopBarAvatar: false, // ← ADDED: hides avatar on top bar only
+      showTopBarAvatar: false,
       title: _getProfile('title'),
       drawerUserName: _fullName,
-      drawerGreeting:
-          _isVerified
-              ? _getProfile('verifiedClientShort')
-              : _getProfile('clientProfile'),
+      drawerGreeting: _isVerified
+          ? _getProfile('verifiedClientShort')
+          : _getProfile('clientProfile'),
       avatarUrl: _avatarUrl,
-      actions: const [], // ← CHANGED: removed notification bell
+      actions: const [],
       body: _isLoading ? _buildSkeleton() : _buildContent(),
     );
   }
 
   // ─── Skeleton Loading ───────────────────────────────────────────────────
-
   Widget _buildSkeleton() {
     return SafeArea(
       child: SingleChildScrollView(
@@ -651,7 +645,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ─── Main Content ───────────────────────────────────────────────────────
-
   Widget _buildContent() {
     return SafeArea(
       child: FadeTransition(
@@ -659,71 +652,68 @@ class _ProfileScreenState extends State<ProfileScreen>
         child: RefreshIndicator(
           onRefresh: () async {
             await _loadUserData();
-            // Stats are loaded inside _loadUserData → _loadBookingStats
           },
           color: AppColors.fleetGreen,
           backgroundColor: AppColors.surfaceContainerLowest,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final isWide = constraints.maxWidth > 600;
-
               return SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.symmetric(
                   horizontal: isWide ? 32 : 20,
                   vertical: 16,
                 ),
-                child:
-                    isWide
-                        ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 2,
-                              child: Column(
-                                children: [
-                                  _buildHeroCard(),
-                                  const SizedBox(height: 20),
-                                  _buildBookingStats(), // ✅ CHANGED — real data
-                                ],
-                              ),
+                child: isWide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: Column(
+                              children: [
+                                _buildHeroCard(),
+                                const SizedBox(height: 20),
+                                _buildBookingStats(),
+                              ],
                             ),
-                            const SizedBox(width: 24),
-                            Expanded(
-                              flex: 3,
-                              child: Column(
-                                children: [
-                                  _buildAccountSection(),
-                                  const SizedBox(height: 20),
-                                  _buildSecuritySection(),
-                                  const SizedBox(height: 20),
-                                  _buildRecentOrders(), // ✅ CHANGED — new section
-                                  const SizedBox(height: 20),
-                                  _buildSupportSection(),
-                                  const SizedBox(height: 24),
-                                  _buildLogoutButton(),
-                                  const SizedBox(height: 32),
-                                ],
-                              ),
+                          ),
+                          const SizedBox(width: 24),
+                          Expanded(
+                            flex: 3,
+                            child: Column(
+                              children: [
+                                _buildAccountSection(),
+                                const SizedBox(height: 20),
+                                _buildSecuritySection(),
+                                const SizedBox(height: 20),
+                                _buildRecentOrders(),
+                                const SizedBox(height: 20),
+                                _buildSupportSection(),
+                                const SizedBox(height: 24),
+                                _buildLogoutButton(),
+                                const SizedBox(height: 32),
+                              ],
                             ),
-                          ],
-                        )
-                        : Column(
-                          children: [
-                            _buildHeroCard(),
-                            const SizedBox(height: 20),
-                            _buildBookingStats(), // ✅ CHANGED — real data
-                            const SizedBox(height: 20),
-                            _buildAccountSection(),
-                            const SizedBox(height: 20),
-                            _buildRecentOrders(), // ✅ CHANGED — new section
-                            const SizedBox(height: 20),
-                            _buildSupportSection(),
-                            const SizedBox(height: 24),
-                            _buildLogoutButton(),
-                            const SizedBox(height: 32),
-                          ],
-                        ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          _buildHeroCard(),
+                          const SizedBox(height: 20),
+                          _buildBookingStats(),
+                          const SizedBox(height: 20),
+                          _buildAccountSection(),
+                          const SizedBox(height: 20),
+                          _buildRecentOrders(),
+                          const SizedBox(height: 20),
+                          _buildSupportSection(),
+                          const SizedBox(height: 24),
+                          _buildLogoutButton(),
+                          const SizedBox(height: 32),
+                        ],
+                      ),
               );
             },
           ),
@@ -733,9 +723,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // HERO CARD (unchanged)
+  // HERO CARD (username display removed)
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildHeroCard() {
     return AnimatedBuilder(
       animation: _sectionAnimations[0],
@@ -764,7 +753,6 @@ class _ProfileScreenState extends State<ProfileScreen>
         ),
         child: Column(
           children: [
-            // Avatar
             Stack(
               alignment: Alignment.bottomRight,
               children: [
@@ -786,30 +774,27 @@ class _ProfileScreenState extends State<ProfileScreen>
                     ],
                   ),
                   child: ClipOval(
-                    child:
-                        _isUploadingAvatar
-                            ? Container(
-                              color: AppColors.surfaceContainerHigh,
-                              child: const Center(
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2.5,
-                                ),
+                    child: _isUploadingAvatar
+                        ? Container(
+                            color: AppColors.surfaceContainerHigh,
+                            child: const Center(
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2.5,
                               ),
-                            )
-                            : Image(
-                              image:
-                                  _avatarUrl != null && _avatarUrl!.isNotEmpty
-                                      ? NetworkImage(_avatarUrl!)
-                                      : const AssetImage(_defaultAvatar)
-                                          as ImageProvider,
-                              fit: BoxFit.cover,
-                              errorBuilder:
-                                  (_, __, ___) => Image.asset(
-                                    _defaultAvatar,
-                                    fit: BoxFit.cover,
-                                  ),
                             ),
+                          )
+                        : Image(
+                            image: _avatarUrl != null && _avatarUrl!.isNotEmpty
+                                ? NetworkImage(_avatarUrl!)
+                                : const AssetImage(_defaultAvatar)
+                                    as ImageProvider,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Image.asset(
+                              _defaultAvatar,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
                   ),
                 ),
                 GestureDetector(
@@ -847,15 +832,6 @@ class _ProfileScreenState extends State<ProfileScreen>
               ),
               textAlign: TextAlign.center,
             ),
-            if (_username.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                '@$_username',
-                style: AppTypography.bodySm.copyWith(
-                  color: Colors.white.withOpacity(0.7),
-                ),
-              ),
-            ],
             const SizedBox(height: 16),
             if (_bio != null && _bio!.isNotEmpty)
               Text(
@@ -866,7 +842,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 textAlign: TextAlign.center,
               ),
-            const SizedBox(height: 16),
+            if (_bio != null && _bio!.isNotEmpty) const SizedBox(height: 16),
             Wrap(
               alignment: WrapAlignment.center,
               spacing: 12,
@@ -906,7 +882,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 color: Colors.white.withOpacity(0.9),
                 fontSize: 12,
               ),
-              maxLines: 1, // ✅ ADD maxLines
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -916,9 +892,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // ✅ BOOKING STATS — REAL DATA FROM ORDERS API
+  // BOOKING STATS — REAL DATA FROM ORDERS API
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildBookingStats() {
     return AnimatedBuilder(
       animation: _sectionAnimations[1],
@@ -952,41 +927,9 @@ class _ProfileScreenState extends State<ProfileScreen>
                   _getProfile('bookingSummary'),
                   style: AppTypography.headlineMd.copyWith(fontSize: 18),
                 ),
-                // if (!_isLoadingStats && _bookingStats.total > 0)
-                //   GestureDetector(
-                //     onTap: () {
-                //       HapticFeedback.lightImpact();
-                //       _loadBookingStats(); // Pull-to-refresh stats
-                //     },
-                //     child: Container(
-                //       padding: const EdgeInsets.symmetric(
-                //         horizontal: 12,
-                //         vertical: 6,
-                //       ),
-                //       decoration: BoxDecoration(
-                //         color: AppColors.fleetGreen.withOpacity(0.1),
-                //         borderRadius: BorderRadius.circular(20),
-                //       ),
-                //       child: Row(
-                //         mainAxisSize: MainAxisSize.min,
-                //         children: [
-                //           Text(
-                //             _formatPrice(_bookingStats.totalSpent),
-                //             style: AppTypography.labelMd.copyWith(
-                //               color: AppColors.fleetGreen,
-                //               fontWeight: FontWeight.w700,
-                //               fontSize: 11,
-                //             ),
-                //           ),
-                //         ],
-                //       ),
-                //     ),
-                //   ),
               ],
             ),
             const SizedBox(height: 20),
-
-            // Stats grid — shows skeleton while loading
             if (_isLoadingStats) _buildStatsSkeleton() else _buildStatsGrid(),
           ],
         ),
@@ -994,7 +937,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  /// Skeleton placeholder while orders are being fetched.
   Widget _buildStatsSkeleton() {
     return Row(
       children: List.generate(
@@ -1038,7 +980,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  /// The four-stat grid with real data.
   Widget _buildStatsGrid() {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1089,7 +1030,6 @@ class _ProfileScreenState extends State<ProfileScreen>
             ],
           );
         }
-
         return Row(children: stats.map((s) => Expanded(child: s)).toList());
       },
     );
@@ -1143,14 +1083,12 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // ✅ RECENT ORDERS — NEW SECTION
+  // RECENT ORDERS
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildRecentOrders() {
     if (_isLoadingStats || _bookingStats.recentOrders.isEmpty) {
       return const SizedBox.shrink();
     }
-
     return AnimatedBuilder(
       animation: _sectionAnimations[2],
       builder: (context, child) {
@@ -1193,7 +1131,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  _getProfile('recentOrders') ?? 'Recent Orders',
+                  'Recent Orders',
                   style: AppTypography.headlineMd.copyWith(fontSize: 17),
                 ),
               ],
@@ -1215,19 +1153,16 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Widget _buildOrderRow(Order order, bool isLast) {
-    // Status badge config
     final bool isActive = order.isActive;
     final bool isCancelled = order.isCancelled;
-    final Color statusColor =
-        isCancelled
-            ? AppColors.error
-            : isActive
+    final Color statusColor = isCancelled
+        ? AppColors.error
+        : isActive
             ? AppColors.navOrange
             : AppColors.fleetGreen;
-    final IconData statusIcon =
-        isCancelled
-            ? LucideIcons.circle
-            : isActive
+    final IconData statusIcon = isCancelled
+        ? LucideIcons.circle
+        : isActive
             ? LucideIcons.clock
             : LucideIcons.circle_check;
     final String statusLabel = _formatOrderStatus(order.status);
@@ -1235,18 +1170,16 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
-        border:
-            isLast
-                ? null
-                : Border(
-                  bottom: BorderSide(
-                    color: AppColors.outlineVariant.withOpacity(0.15),
-                  ),
+        border: isLast
+            ? null
+            : Border(
+                bottom: BorderSide(
+                  color: AppColors.outlineVariant.withOpacity(0.15),
                 ),
+              ),
       ),
       child: Row(
         children: [
-          // Status icon
           Container(
             width: 40,
             height: 40,
@@ -1257,8 +1190,6 @@ class _ProfileScreenState extends State<ProfileScreen>
             child: Icon(statusIcon, size: 18, color: statusColor),
           ),
           const SizedBox(width: 14),
-
-          // Order info
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1283,10 +1214,7 @@ class _ProfileScreenState extends State<ProfileScreen>
               ],
             ),
           ),
-
           const SizedBox(width: 8),
-
-          // Status badge
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
@@ -1307,7 +1235,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  /// Translates raw API status strings into human-readable labels.
   String _formatOrderStatus(String status) {
     switch (status) {
       case 'SEARCHING_DRIVER':
@@ -1330,7 +1257,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ═══════════════════════════════════════════════════════════════════════
   // ACCOUNT SECTION
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildAccountSection() {
     return AnimatedBuilder(
       animation: _sectionAnimations[3],
@@ -1371,7 +1297,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ═══════════════════════════════════════════════════════════════════════
   // SECURITY SECTION
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildSecuritySection() {
     return AnimatedBuilder(
       animation: _sectionAnimations[5],
@@ -1416,7 +1341,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ═══════════════════════════════════════════════════════════════════════
   // SUPPORT SECTION
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildSupportSection() {
     return AnimatedBuilder(
       animation: _sectionAnimations[6],
@@ -1462,7 +1386,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ═══════════════════════════════════════════════════════════════════════
   // LOGOUT BUTTON
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildLogoutButton() {
     return AnimatedBuilder(
       animation: _sectionAnimations[6],
@@ -1505,7 +1428,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   // ═══════════════════════════════════════════════════════════════════════
   // REUSABLE SECTION COMPONENTS
   // ═══════════════════════════════════════════════════════════════════════
-
   Widget _buildSectionCard({
     required String title,
     required IconData icon,
@@ -1529,7 +1451,6 @@ class _ProfileScreenState extends State<ProfileScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ✅ AFTER — wrap title in Expanded + Flexible so it shrinks instead of overflowing
           Row(
             children: [
               Expanded(
@@ -1686,9 +1607,8 @@ class _ProfileScreenState extends State<ProfileScreen>
 }
 
 // ═════════════════════════════════════════════════════════════════════════
-// AVATAR SOURCE SHEET (unchanged)
+// AVATAR SOURCE SHEET
 // ═════════════════════════════════════════════════════════════════════════
-
 class _AvatarSourceSheet extends StatelessWidget {
   final Map<String, dynamic> tProfile;
   final Map<String, dynamic> tCommon;
@@ -1817,9 +1737,8 @@ class _AvatarSourceSheet extends StatelessWidget {
 }
 
 // ═════════════════════════════════════════════════════════════════════════
-// SKELETON WIDGETS (unchanged)
+// SKELETON WIDGETS
 // ═════════════════════════════════════════════════════════════════════════
-
 class _SkeletonBox extends StatelessWidget {
   final double width;
   final double height;
@@ -1846,7 +1765,6 @@ class _SkeletonBox extends StatelessWidget {
 
 class _SkeletonCircle extends StatelessWidget {
   final double size;
-
   const _SkeletonCircle({required this.size});
 
   @override
@@ -1863,9 +1781,8 @@ class _SkeletonCircle extends StatelessWidget {
 }
 
 // ═════════════════════════════════════════════════════════════════════════
-// EXTENSIONS (unchanged)
+// EXTENSIONS
 // ═════════════════════════════════════════════════════════════════════════
-
 extension StringExtension on String {
   String capitalize() {
     if (isEmpty) return this;
