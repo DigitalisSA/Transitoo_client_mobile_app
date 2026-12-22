@@ -269,6 +269,8 @@ class Translations {
       'failedLoadVehicles': 'Failed to load vehicles',
       'selectVehicleHint': 'Select an available vehicle above to continue',
       'availableVehicles': 'Available vehicles',
+      'swipeForMore': 'Swipe to see more',
+'vehicleTypesCount': '{count} types',
       'selected': 'Selected',
       'noVehiclesInCategory':
           'No vehicles available in this category right now.',
@@ -774,6 +776,8 @@ class Translations {
       'selectVehicleHint':
           'Sélectionnez un véhicule disponible ci-dessus pour continuer',
       'availableVehicles': 'Véhicules disponibles',
+      'swipeForMore': 'Faites défiler pour voir plus',
+'vehicleTypesCount': '{count} types',
       'selected': 'Sélectionné',
       'noVehiclesInCategory':
           'Aucun véhicule disponible dans cette catégorie pour le moment.',

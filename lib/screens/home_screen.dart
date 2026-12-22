@@ -25,6 +25,7 @@ import '../core/services/active_order_storage.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/user_service.dart';
 import '../core/theme/app_colors.dart';
+import '../core/utils/frame_safe_mixin.dart';
 import '../core/utils/location_utils.dart';
 import '../core/widgets/main_layout.dart';
 import '../core/widgets/map_overlay.dart';
@@ -41,7 +42,8 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
+class _HomeScreenState extends State<HomeScreen>
+    with TickerProviderStateMixin, FrameSafeMixin<HomeScreen> {
   String _userFirstName = '';
   String? _avatarUrl;
   bool _isLoading = true;
@@ -102,8 +104,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   void _initOrderAcceptedListener() {
     _orderAcceptedSub = NotificationSocketService.instance.orderAcceptedStream
         .listen((data) {
-      _onOrderAccepted(data);
-    });
+          _onOrderAccepted(data);
+        });
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -133,7 +135,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       _selectedApiVehicle = snapshot.apiVehicle;
       _fragilityLevel = snapshot.fragilityLevel ?? order.fragility;
       _priceAccepted = priceAccepted;
-      _resumeDriverSearch = priceAccepted &&
+      _resumeDriverSearch =
+          priceAccepted &&
           !hasDriver &&
           order.status.toUpperCase() != 'DELIVERED';
     });
@@ -180,15 +183,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       final merged = fresh.copyWith(
         price: fresh.price > 0 ? fresh.price : (current?.price ?? 0),
         distanceKm:
-            fresh.distanceKm > 0 ? fresh.distanceKm : (current?.distanceKm ?? 0),
-        durationMinutes: fresh.durationMinutes > 0
-            ? fresh.durationMinutes
-            : (current?.durationMinutes ?? 0),
+            fresh.distanceKm > 0
+                ? fresh.distanceKm
+                : (current?.distanceKm ?? 0),
+        durationMinutes:
+            fresh.durationMinutes > 0
+                ? fresh.durationMinutes
+                : (current?.durationMinutes ?? 0),
         driverId: fresh.driverId ?? current?.driverId,
         clientId:
-            fresh.clientId.isNotEmpty ? fresh.clientId : (current?.clientId ?? ''),
+            fresh.clientId.isNotEmpty
+                ? fresh.clientId
+                : (current?.clientId ?? ''),
         createdAt:
-            fresh.createdAt.isNotEmpty ? fresh.createdAt : (current?.createdAt ?? ''),
+            fresh.createdAt.isNotEmpty
+                ? fresh.createdAt
+                : (current?.createdAt ?? ''),
       );
 
       setState(() {
@@ -203,8 +213,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       if (e.statusCode == 404) {
         if (mounted) _onReset();
       } else {
-        print('[HomeScreen] Restore refresh skipped (${e.statusCode}) — '
-            'keeping snapshot data');
+        print(
+          '[HomeScreen] Restore refresh skipped (${e.statusCode}) — '
+          'keeping snapshot data',
+        );
       }
     } catch (e) {
       print('[HomeScreen] Restore refresh error (kept snapshot): $e');
@@ -218,14 +230,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     Future<LocationPlace?> repair(LocationPlace? p) async {
       if (p == null) return null;
       final n = p.name.trim();
-      if (n.isNotEmpty &&
-          n != 'Pickup Location' &&
-          n != 'Delivery Location') {
+      if (n.isNotEmpty && n != 'Pickup Location' && n != 'Delivery Location') {
         return null;
       }
       try {
-        final address =
-            await reverseGeocode(p.latLng.latitude, p.latLng.longitude);
+        final address = await reverseGeocode(
+          p.latLng.latitude,
+          p.latLng.longitude,
+        );
         return LocationPlace(
           id: p.id,
           name: address,
@@ -299,15 +311,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       ActiveOrderStorage.clear();
       return;
     }
-    ActiveOrderStorage.save(ActiveOrderSnapshot(
-      order: order,
-      pickup: pickup,
-      delivery: delivery,
-      category: _selectedCategory,
-      apiVehicle: _selectedApiVehicle,
-      fragilityLevel: _fragilityLevel,
-      priceAccepted: _priceAccepted,
-    ));
+    ActiveOrderStorage.save(
+      ActiveOrderSnapshot(
+        order: order,
+        pickup: pickup,
+        delivery: delivery,
+        category: _selectedCategory,
+        apiVehicle: _selectedApiVehicle,
+        fragilityLevel: _fragilityLevel,
+        priceAccepted: _priceAccepted,
+      ),
+    );
   }
 
   Future<void> _onOrderAccepted(Map<String, dynamic> data) async {
@@ -315,9 +329,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       print('[HomeScreen] 🚗 Driver accepted order via Socket!');
       print('[HomeScreen] Payload: $data');
       final orderId =
-          data['orderId']?.toString() ?? data['metadata']?['orderId']?.toString();
+          data['orderId']?.toString() ??
+          data['metadata']?['orderId']?.toString();
       final driverId =
-          data['driverId']?.toString() ?? data['metadata']?['driverId']?.toString();
+          data['driverId']?.toString() ??
+          data['metadata']?['driverId']?.toString();
 
       if (orderId == null || orderId.isEmpty) {
         print('[HomeScreen] No orderId in socket payload');
@@ -377,8 +393,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Future<void> _pollOrderForDriverAssignment(String orderId) async {
     try {
       final order = await BookingApiService.getOrderById(orderId);
-      print('[HomeScreen] Fallback poll — status: ${order.status}, '
-          'driverId: ${order.driverId}');
+      print(
+        '[HomeScreen] Fallback poll — status: ${order.status}, '
+        'driverId: ${order.driverId}',
+      );
 
       final status = order.status.toUpperCase();
 
@@ -435,8 +453,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     DriverLocation? location;
     try {
       location = await BookingApiService.getDriverLocation(order.driverId!);
-      print('[HomeScreen] Driver location: '
-          '${location?.latitude}, ${location?.longitude}');
+      print(
+        '[HomeScreen] Driver location: '
+        '${location?.latitude}, ${location?.longitude}',
+      );
     } catch (e) {
       print('[HomeScreen] Failed to load driver location: $e');
     }
@@ -463,8 +483,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       print('[HomeScreen] ✅ Client socket (TCS) connected');
       await NotificationService.instance.initialize();
       print('[HomeScreen] ✅ Notification service (TNOT) connected');
-      _notificationSub =
-          NotificationService.instance.historyStream.listen((history) {
+      _notificationSub = NotificationService.instance.historyStream.listen((
+        history,
+      ) {
         if (!mounted) return;
         setState(() {
           _unreadNotificationCount =
@@ -585,79 +606,87 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   void _onOrderResponse(OrderResponse? response) {
-    setState(() {
-      _orderResponse = response;
-      if (response == null) {
-        _priceAccepted = false;
-        _resumeDriverSearch = false;
-      } else {
-        final status = response.status.toUpperCase();
-        final hasDriver =
-            response.driverId != null && response.driverId!.isNotEmpty;
-        if (hasDriver ||
-            status == 'DRIVER_ASSIGNED' ||
-            status == 'DELIVERED' ||
-            status == 'IN_PROGRESS' ||
-            status == 'IN_TRANSIT') {
-          _priceAccepted = true;
+    // May be called by BookingSheet during its build phase → defer.
+    frameSafe(() {
+      if (!mounted) return;
+      setState(() {
+        _orderResponse = response;
+        if (response == null) {
+          _priceAccepted = false;
           _resumeDriverSearch = false;
+        } else {
+          final status = response.status.toUpperCase();
+          final hasDriver =
+              response.driverId != null && response.driverId!.isNotEmpty;
+          if (hasDriver ||
+              status == 'DRIVER_ASSIGNED' ||
+              status == 'DELIVERED' ||
+              status == 'IN_PROGRESS' ||
+              status == 'IN_TRANSIT') {
+            _priceAccepted = true;
+            _resumeDriverSearch = false;
+          }
+        }
+      });
+      _persistSnapshot();
+
+      if (response != null) {
+        if (response.driverId == null && response.status != 'DRIVER_ASSIGNED') {
+          _startFallbackPolling(response.id);
+        } else {
+          _stopFallbackPolling();
         }
       }
     });
-    _persistSnapshot();
-
-    if (response != null) {
-      if (response.driverId == null && response.status != 'DRIVER_ASSIGNED') {
-        _startFallbackPolling(response.id);
-      } else {
-        _stopFallbackPolling();
-      }
-    }
   }
 
   void _onDriverPositionChanged(LatLng? position) {
-    if (mounted && position != null) {
-      setState(() {
-        _driverPosition = position;
-      });
-    }
+    if (position == null) return;
+    frameSafe(() {
+      if (!mounted) return;
+      setState(() => _driverPosition = position);
+    });
   }
 
   void _onConfirmBooking() {
-    HapticFeedback.mediumImpact();
-    setState(() {
-      _isLoading = true;
-      // The client just confirmed the price → persist the flow stage so
-      // a restart resumes at "Searching for driver", not at pricing.
-      _priceAccepted = true;
-      _resumeDriverSearch = false;
-    });
-    _persistSnapshot();
-    Future.delayed(const Duration(seconds: 2), () {
+    frameSafe(() {
       if (!mounted) return;
-      setState(() => _isLoading = false);
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _isLoading = true;
+        _priceAccepted = true;
+        _resumeDriverSearch = false;
+      });
+      _persistSnapshot();
+      Future.delayed(const Duration(seconds: 2), () {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+      });
     });
   }
 
   void _onReset() {
-    HapticFeedback.lightImpact();
-    _stopFallbackPolling();
-    setState(() {
-      _pickup = null;
-      _delivery = null;
-      _selectedCategory = null;
-      _selectedApiVehicle = null;
-      _fragilityLevel = null;
-      _orderResponse = null;
-      _routePoints = [];
-      _showUserLocationOnMap = false;
-      _driverPosition = null;
-      _driverName = null;
-      _driverAvatarUrl = null;
-      _priceAccepted = false;
-      _resumeDriverSearch = false;
+    frameSafe(() {
+      if (!mounted) return;
+      HapticFeedback.lightImpact();
+      _stopFallbackPolling();
+      setState(() {
+        _pickup = null;
+        _delivery = null;
+        _selectedCategory = null;
+        _selectedApiVehicle = null;
+        _fragilityLevel = null;
+        _orderResponse = null;
+        _routePoints = [];
+        _showUserLocationOnMap = false;
+        _driverPosition = null;
+        _driverName = null;
+        _driverAvatarUrl = null;
+        _priceAccepted = false;
+        _resumeDriverSearch = false;
+      });
+      ActiveOrderStorage.clear();
     });
-    ActiveOrderStorage.clear();
   }
 
   @override
@@ -685,7 +714,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               pickup: _pickup,
               delivery: _delivery,
               routePoints:
-                  _pickup != null && _delivery != null && _routePoints.isNotEmpty
+                  _pickup != null &&
+                          _delivery != null &&
+                          _routePoints.isNotEmpty
                       ? _routePoints
                       : null,
               driverPosition: _driverPosition,

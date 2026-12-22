@@ -9,7 +9,6 @@
 //    goes through AppLocalizations (see translations.dart additions).
 
 import 'dart:async';
-import 'dart:math' show max;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -24,6 +23,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/location_utils.dart';
+import '../../core/utils/frame_safe_mixin.dart';
 import '../../core/widgets/location_autocomplete_field.dart';
 import '../booking/models/booking_models.dart';
 
@@ -82,7 +82,12 @@ class BookingSheet extends StatefulWidget {
   State<BookingSheet> createState() => _BookingSheetState();
 }
 
-class _BookingSheetState extends State<BookingSheet> {
+class _BookingSheetState extends State<BookingSheet>
+    with FrameSafeMixin<BookingSheet> {
+  /// NEW — prevents the "order missing" recovery from being re-scheduled
+  /// on every rebuild of the recovery placeholder.
+  bool _missingRecoveryScheduled = false;
+
   BookingStep _uiStep = BookingStep.welcome;
   final DraggableScrollableController _sheetController =
       DraggableScrollableController();
@@ -301,41 +306,41 @@ class _BookingSheetState extends State<BookingSheet> {
   @override
   void didUpdateWidget(covariant BookingSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
+
     if (_isUpdatingFromProps) return;
+
     final newHash = _computePropsHash();
     if (newHash == _propsHash) return;
     _propsHash = newHash;
 
-    // Detect order created or restored (null -> non-null)
+    // ⚠️ didUpdateWidget runs INSIDE the build phase.
+    //  • plain field assignments are fine (a rebuild is already scheduled)
+    //  • setState / SnackBar / parent callbacks / sheet animations are NOT
+    //    → they all go through frameSafe() / safeSetState() below.
+
+    // ── Order created or restored (null → non-null) ──
     if (widget.orderResponse != null && oldWidget.orderResponse == null) {
-      _isUpdatingFromProps = true;
-      setState(() {
-        final hasDriver =
-            widget.orderResponse!.driverId != null &&
-            widget.orderResponse!.driverId!.isNotEmpty;
-        final isAssigned = widget.orderResponse!.status == 'DRIVER_ASSIGNED';
-        final isDelivered =
-            widget.orderResponse!.status.toUpperCase() == 'DELIVERED';
-        if (hasDriver || isAssigned || isDelivered) {
-          _uiStep = BookingStep.driver;
-        } else if (widget.resumeDriverSearch) {
-          // FIX: restored "searching for driver" session — keep the stage.
-          _uiStep = BookingStep.driver;
-        } else {
-          _uiStep = BookingStep.pricing;
-        }
+      final order = widget.orderResponse!;
+      final hasDriver = order.driverId != null && order.driverId!.isNotEmpty;
+      final isAssigned = order.status.toUpperCase() == 'DRIVER_ASSIGNED';
+      final isDelivered = order.status.toUpperCase() == 'DELIVERED';
+
+      if (hasDriver || isAssigned || isDelivered) {
+        _uiStep = BookingStep.driver;
+      } else if (widget.resumeDriverSearch) {
+        _uiStep = BookingStep.driver;
+      } else {
+        _uiStep = BookingStep.pricing;
+      }
+
+      frameSafe(() {
+        if (!mounted) return;
+        _animateSheetTo(_getMinChildSize());
+        _verifyOrderExists();
       });
-      _isUpdatingFromProps = false;
-      // Size the sheet for the resolved step (driver = 0.45, pricing = 0.55).
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _animateSheetTo(_getMinChildSize());
-      });
-      _verifyOrderExists();
     }
 
-    // ── BUG FIX: If the order ID changed (new order created while
-    // an old one was still in state), reset ALL driver-stage state
-    // so the indicator starts fresh at stage 0.
+    // ── Order ID changed → wipe the previous trip's driver-stage state ──
     final newOrderId = widget.orderResponse?.id;
     final oldOrderId = oldWidget.orderResponse?.id;
     if (newOrderId != null && oldOrderId != null && newOrderId != oldOrderId) {
@@ -351,7 +356,7 @@ class _BookingSheetState extends State<BookingSheet> {
       _stopAllTimers();
     }
 
-    // Detect driver assignment via prop change
+    // ── Driver assignment detected via props ──
     final newDriverId = widget.orderResponse?.driverId;
     final oldDriverId = oldWidget.orderResponse?.driverId;
     final newStatus = widget.orderResponse?.status;
@@ -365,24 +370,31 @@ class _BookingSheetState extends State<BookingSheet> {
       );
       _orderPollTimer?.cancel();
       _orderPollTimer = null;
+
       if (!_driverAssigned) {
-        _handleDriverAssignedFromProps(widget.orderResponse!);
+        final order = widget.orderResponse!;
+        // DEFERRED: loads the profile, starts timers and REPLAYS the
+        // notification history (which can show a SnackBar).
+        frameSafe(() => _handleDriverAssignedFromProps(order));
       }
     }
 
-    // DELIVERED pushed by the parent (socket / fallback poll / restore)
+    // ── DELIVERED pushed by the parent (socket / fallback poll / restore) ──
     if (widget.orderResponse != null &&
         widget.orderResponse!.status.toUpperCase() == 'DELIVERED' &&
         !_orderDelivered) {
-      _handleOrderDelivered(widget.orderResponse!);
+      final delivered = widget.orderResponse!;
+      frameSafe(() => _handleOrderDelivered(delivered)); // ← was a direct call
     }
 
+    // ── Flow reset (parent cleared everything) ──
     final allCleared =
         widget.pickup == null &&
         widget.delivery == null &&
         widget.selectedCategory == null &&
         widget.fragilityLevel == null &&
         widget.orderResponse == null;
+
     final wasAllCleared =
         oldWidget.pickup == null &&
         oldWidget.delivery == null &&
@@ -393,32 +405,32 @@ class _BookingSheetState extends State<BookingSheet> {
     if (allCleared && !wasAllCleared && _uiStep != BookingStep.welcome) {
       final restartToLocations = _restartAtLocationsPending;
       _restartAtLocationsPending = false;
-      _pickupFocusNode.unfocus();
-      _deliveryFocusNode.unfocus();
-      _isUpdatingFromProps = true;
-      setState(() {
-        _uiStep =
-            restartToLocations ? BookingStep.locations : BookingStep.welcome;
-        _driverAssigned = false;
-        _driverProfile = null;
-        _driverLocation = null;
-        _orderDelivered = false;
-        _completingOrder = false;
-        _stopAllTimers();
-        _locationSearchMode = false;
-        _noDriversAvailable = false;
+
+      frameSafe(() {
+        if (!mounted) return;
+        _pickupFocusNode.unfocus();
+        _deliveryFocusNode.unfocus();
       });
+
+      _uiStep =
+          restartToLocations ? BookingStep.locations : BookingStep.welcome;
+      _driverAssigned = false;
+      _driverProfile = null;
+      _driverLocation = null;
+      _orderDelivered = false;
+      _completingOrder = false;
+      _stopAllTimers();
+      _locationSearchMode = false;
+      _noDriversAvailable = false;
+      _missingRecoveryScheduled = false;
       _resetDriverStageState();
-      _isUpdatingFromProps = false;
     }
 
-    // Start polling when entering driver step (only if not already assigned).
-    // On a restored session this also re-arms the resend countdown from the
-    // order's REAL createdAt (now persisted) — the wait survives restarts.
+    // ── Keep / resume driver-search polling (starts timers + countdown) ──
     if (_uiStep == BookingStep.driver &&
         widget.orderResponse != null &&
         widget.orderResponse?.driverId == null) {
-      _startOrderPolling();
+      frameSafe(_startOrderPolling);
     }
   }
 
@@ -569,23 +581,11 @@ class _BookingSheetState extends State<BookingSheet> {
     _historyStageSub = null;
   }
 
-  // ═════════════════════════════════════════════════════════════════
-  // RESEND COUNTDOWN — reveals the hidden "Resend request" button
-  // after [_kResendRevealDelay] has elapsed since the order was first
-  // broadcast to drivers. Uses the order's `createdAt` as the start
-  // time so the countdown survives app backgrounding / hot restarts
-  // (if the app is restored AFTER the delay, the button appears
-  // immediately instead of waiting again).
-  // ═════════════════════════════════════════════════════════════════
   void _startResendCountdown() {
-    // Don't bother if a driver is already assigned or order is delivered.
     if (_driverAssigned || _orderDelivered) return;
 
-    // Always start fresh — cancel any previously running countdown.
     _cancelResendCountdown();
 
-    // Use the order's `createdAt` as the broadcast start time so the
-    // countdown is correct even after app backgrounding.
     final order = widget.orderResponse;
     DateTime? start;
     if (order != null) {
@@ -597,45 +597,34 @@ class _BookingSheetState extends State<BookingSheet> {
     final remaining = _kResendRevealDelay - elapsed;
 
     if (remaining.isNegative || remaining.inSeconds <= 0) {
-      // Delay already elapsed (e.g. app was backgrounded) → reveal
-      // the button right now, no timers needed.
-      if (mounted) {
-        setState(() {
-          _showResendButton = true;
-          _resendCountdownSeconds = 0;
-        });
-      }
+      safeSetState(() {
+        _showResendButton = true;
+        _resendCountdownSeconds = 0;
+      });
       return;
     }
 
-    // Otherwise: show the countdown and reveal the button when the
-    // remaining time hits zero.
-    if (mounted) {
-      setState(() {
-        _showResendButton = false;
-        _resendCountdownSeconds = remaining.inSeconds;
-      });
-    }
+    safeSetState(() {
+      _showResendButton = false;
+      _resendCountdownSeconds = remaining.inSeconds;
+    });
 
-    // One-shot: reveal the button when the remaining time elapses.
     _resendRevealTimer = Timer(remaining, () {
       if (!mounted) return;
       if (_driverAssigned || _orderDelivered) return;
       _resendCountdownTimer?.cancel();
       _resendCountdownTimer = null;
-      setState(() {
+      safeSetState(() {
         _showResendButton = true;
         _resendCountdownSeconds = 0;
       });
     });
 
-    // Periodic (1s): refresh the mm:ss countdown text. Cheap and
-    // gives the user a clear sense of "something is happening".
     _resendCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || _showResendButton) return;
       final elapsedNow = DateTime.now().difference(_driverSearchStartTime!);
       final left = _kResendRevealDelay - elapsedNow;
-      setState(() {
+      safeSetState(() {
         _resendCountdownSeconds = left.isNegative ? 0 : left.inSeconds;
       });
     });
@@ -831,14 +820,17 @@ class _BookingSheetState extends State<BookingSheet> {
     if (_locationSearchMode == active) return;
     _locationSearchMode = active;
     _lastSheetSize = null; // re-arm the drag-to-collapse detector
-    if (mounted) setState(() {});
 
-    if (!_sheetController.isAttached) return;
-    _sheetController.animateTo(
-      active ? 0.92 : _getMinChildSize(),
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
+    safeSetState(() {});
+
+    frameSafe(() {
+      if (!mounted || !_sheetController.isAttached) return;
+      _sheetController.animateTo(
+        active ? 0.92 : _getMinChildSize(),
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      );
+    });
   }
 
   /// Dragging the sheet DOWN while searching (keyboard open) → leave
@@ -855,7 +847,13 @@ class _BookingSheetState extends State<BookingSheet> {
   }
 
   void _handleOrderMissing(String reason) {
+    // ── BUILD-PHASE GUARD ──
+    if (isBuildPhase) {
+      frameSafe(() => _handleOrderMissing(reason));
+      return;
+    }
     if (!mounted) return;
+
     final l = AppLocalizations.of(context);
     print('[BookingSheet] Order invalid ($reason) — restarting flow');
 
@@ -869,25 +867,22 @@ class _BookingSheetState extends State<BookingSheet> {
     _lastVerifiedOrderId = null;
     _orderDelivered = false;
     _completingOrder = false;
-    // Reset resend-related state too so a fresh booking doesn't
-    // inherit the previous one's countdown / in-progress flag.
+
     _isResendingOrder = false;
     _showResendButton = false;
     _resendCountdownSeconds = 0;
     _driverSearchStartTime = null;
-    // NEW: clear the "no drivers" flag so the dedicated panel
-    // doesn't reappear on the next booking attempt.
+
     _noDriversAvailable = false;
-    // Reset the live driver stage cache so the next trip starts
-    // cleanly at "Accepted" instead of inheriting the previous
-    // trip's stage.
+    _missingRecoveryScheduled = false;
+
     _resetDriverStageState();
 
     _restartAtLocationsPending = true;
     widget.onReset();
     _goToStep(BookingStep.locations);
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    safeSnackBar(
       SnackBar(
         content: Row(
           children: [
@@ -933,13 +928,11 @@ class _BookingSheetState extends State<BookingSheet> {
   Future<void> _pollDeliveryStatus() async {
     if (_pollingDelivery || widget.orderResponse == null) return;
     _pollingDelivery = true;
-
     try {
       final order = await BookingApiService.getOrderById(
         widget.orderResponse!.id,
       );
       print('[BookingSheet] Delivery watch → status: ${order.status}');
-
       if (!mounted) return;
       final status = order.status.toUpperCase();
 
@@ -947,17 +940,28 @@ class _BookingSheetState extends State<BookingSheet> {
         _handleOrderDelivered(order);
         return;
       }
-
       if (status == 'COMPLETED') {
         _stopAllTimers();
         _handleOrderAlreadyCompleted();
         return;
       }
-
       if (_isTerminalOrderStatus(order.status)) {
         _stopAllTimers();
         _handleOrderMissing('order status is ${order.status} (delivery watch)');
         return;
+      }
+
+      final current = widget.orderResponse!;
+      final merged = _mergeOrderData(current, order);
+      final stageBefore = _cachedDriverStage;
+      _applyOrderStatusToStage(status);
+
+      if (_orderDisplayDataChanged(current, merged)) {
+        // Parent setState is frame-safe (HomeScreen._onOrderResponse)
+        // and re-persists the snapshot with the fresh status.
+        widget.onOrderResponse(merged);
+      } else if (_cachedDriverStage != stageBefore && mounted) {
+        setState(() {}); // flags advanced even if the status string is equal
       }
     } on BookingApiException catch (e) {
       if (e.statusCode == 404) {
@@ -976,18 +980,22 @@ class _BookingSheetState extends State<BookingSheet> {
 
   void _handleOrderDelivered(OrderResponse fresh) {
     if (_orderDelivered) return;
-    print('[BookingSheet] Order DELIVERED — showing delivered section');
-    _orderDelivered = true;
 
+    // ── BUILD-PHASE GUARD ──
+    // Reached from didUpdateWidget (build) AND from timers/streams.
+    if (isBuildPhase) {
+      frameSafe(() => _handleOrderDelivered(fresh));
+      return;
+    }
+    if (!mounted || _orderDelivered) return;
+
+    print('[BookingSheet] Order DELIVERED — showing delivered section');
+
+    _orderDelivered = true;
     _stopAllTimers();
     _driverAssigned = true;
 
-    // Lock the driver-stage cache to the final stage (4 = Delivered)
-    // so the progress indicator snaps to "Delivered" immediately —
-    // no waiting for the next geofence poll. The sticky flags
-    // (_driverReachedPickup / _driverPickedUp / _driverReachedDropoff)
-    // are also set so the indicator's COMPLETED state renders all
-    // the previous steps as green checkmarks.
+    // Lock the indicator to the final stage (4 = Delivered).
     _driverReachedPickup = true;
     _driverPickedUp = true;
     _driverReachedDropoff = true;
@@ -997,7 +1005,7 @@ class _BookingSheetState extends State<BookingSheet> {
     if (current == null ||
         current.id != fresh.id ||
         current.status != fresh.status) {
-      widget.onOrderResponse(fresh);
+      widget.onOrderResponse(fresh); // parent setState — now outside build
     }
 
     final driverId = fresh.driverId;
@@ -1005,15 +1013,15 @@ class _BookingSheetState extends State<BookingSheet> {
       _fetchDriverProfileBestEffort(driverId);
     }
 
-    if (!mounted) return;
     setState(() {
       if (_uiStep != BookingStep.driver) _uiStep = BookingStep.driver;
     });
 
     _animateSheetTo(0.55);
-
     HapticFeedback.mediumImpact();
-    ScaffoldMessenger.of(context).showSnackBar(
+
+    // ← THE FIX: was ScaffoldMessenger.of(context).showSnackBar(...)
+    safeSnackBar(
       SnackBar(
         content: Row(
           children: [
@@ -1063,21 +1071,26 @@ class _BookingSheetState extends State<BookingSheet> {
   Future<void> _handleDriverAssignedFromProps(OrderResponse order) async {
     if (order.driverId == null || order.driverId!.isEmpty) return;
 
+    // ── BUILD-PHASE GUARD ──
+    // Starts timers, replays the notification history (SnackBar!) and
+    // calls setState → must never run synchronously inside build.
+    if (isBuildPhase) {
+      frameSafe(() => _handleDriverAssignedFromProps(order));
+      return;
+    }
+    if (!mounted) return;
+
     print(
       '[BookingSheet] Loading driver details for driverId: ${order.driverId}',
     );
 
-    // Driver accepted → hide the resend button + cancel its timers
-    // so it can't fire after the user has moved on.
+    // Driver accepted → hide the resend button + cancel its timers.
     _cancelResendCountdown();
 
     _startLocationPolling(order.driverId!);
     _startDeliveryWatch(order.id);
-    // ── Subscribe to push notifications so the 5-step indicator
-    // advances in real-time when the client receives a "picked up",
-    // "on the way", or "delivered" notification. This is the
-    // PRIMARY signal for stage advancement — the order status
-    // field on the backend may NOT change for intermediate stages.
+
+    // Notification-driven stage detection (replays history first).
     _startNotificationStageListener();
 
     await _fetchDriverProfileBestEffort(order.driverId!);
@@ -1090,17 +1103,19 @@ class _BookingSheetState extends State<BookingSheet> {
 
   // ── ORDER POLLING (driver search) ──
   void _startOrderPolling() {
+    // ── BUILD-PHASE GUARD ── (starts the resend countdown → setState)
+    if (isBuildPhase) {
+      frameSafe(_startOrderPolling);
+      return;
+    }
+    if (!mounted) return;
     if (_orderPollTimer != null) return;
     if (widget.orderResponse?.driverId != null) {
       print('[BookingSheet] Driver already assigned, skipping order polling');
       return;
     }
-    print('[BookingSheet] Starting order polling...');
 
-    // Start the hidden "Resend request" countdown alongside polling —
-    // both are tied to "we're searching for a driver". If the user
-    // re-opens the app after the delay already elapsed, the button
-    // appears immediately (see _startResendCountdown).
+    print('[BookingSheet] Starting order polling...');
     _startResendCountdown();
 
     _orderPollTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
@@ -1109,10 +1124,8 @@ class _BookingSheetState extends State<BookingSheet> {
         _orderPollTimer?.cancel();
         return;
       }
-
       await _pollOrderStatus();
     });
-
     _pollOrderStatus();
   }
 
@@ -1156,6 +1169,9 @@ class _BookingSheetState extends State<BookingSheet> {
         _cancelResendCountdown();
         _startLocationPolling(order.driverId!);
         _startDeliveryWatch(order.id);
+        // ★ FIX (D4): parity with _handleDriverAssignedFromProps — the
+        // polling-detected assignment must ALSO listen for stage notifications.
+        _startNotificationStageListener();
         await _fetchDriverProfileBestEffort(order.driverId!);
         if (mounted) {
           setState(() => _driverAssigned = true);
@@ -1239,21 +1255,28 @@ class _BookingSheetState extends State<BookingSheet> {
   }
 
   void _collapseSheetToBottom() {
-    _sheetController.animateTo(
-      0.12,
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeOutCubic,
-    );
+    frameSafe(() {
+      if (!mounted || !_sheetController.isAttached) return;
+      _sheetController.animateTo(
+        0.12,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutCubic,
+      );
+    });
   }
 
   void _goToStep(BookingStep step) {
     if (step != BookingStep.locations) {
-      // Leaving the locations step → close keyboard + search mode.
-      _pickupFocusNode.unfocus();
-      _deliveryFocusNode.unfocus();
+      frameSafe(() {
+        if (!mounted) return;
+        _pickupFocusNode.unfocus();
+        _deliveryFocusNode.unfocus();
+      });
       _locationSearchMode = false;
     }
-    setState(() => _uiStep = step);
+
+    safeSetState(() => _uiStep = step);
+
     switch (step) {
       case BookingStep.welcome:
         _animateSheetTo(0.50);
@@ -1263,7 +1286,7 @@ class _BookingSheetState extends State<BookingSheet> {
         break;
       case BookingStep.vehicle:
         _animateSheetTo(0.55);
-        _fetchCategoriesIfNeeded();
+        frameSafe(_fetchCategoriesIfNeeded);
         break;
       case BookingStep.fragility:
         _animateSheetTo(0.50);
@@ -1278,11 +1301,14 @@ class _BookingSheetState extends State<BookingSheet> {
   }
 
   void _animateSheetTo(double size) {
-    _sheetController.animateTo(
-      size,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
+    frameSafe(() {
+      if (!mounted || !_sheetController.isAttached) return;
+      _sheetController.animateTo(
+        size,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      );
+    });
   }
 
   double _getMinChildSize() {
@@ -3672,18 +3698,6 @@ class _BookingSheetState extends State<BookingSheet> {
     );
   }
 
-  Widget _buildTripDetailIcon(IconData icon, Color color) {
-    return Container(
-      width: 20,
-      height: 20,
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Icon(icon, size: 12, color: color),
-    );
-  }
-
   Widget _buildInfoCard({
     required String title,
     required IconData icon,
@@ -3794,161 +3808,6 @@ class _BookingSheetState extends State<BookingSheet> {
     if (level <= 5) return l.t('booking.fragilityTag2');
     if (level <= 8) return l.t('booking.fragilityTag3');
     return l.t('booking.fragilityTag4');
-  }
-
-  Widget _buildPriceCard(double price, double distance, double duration) {
-    final l = AppLocalizations.of(context);
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.deepNavy, AppColors.primaryContainer],
-        ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.deepNavy.withOpacity(0.25),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Text(
-            l.t('booking.estimatedPrice'),
-            style: AppTypography.bodyMd.copyWith(
-              color: Colors.white.withOpacity(0.7),
-              fontSize: 13,
-            ),
-          ),
-          const SizedBox(height: 6),
-          TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: 0.0, end: price),
-            duration: const Duration(milliseconds: 800),
-            curve: Curves.easeOutCubic,
-            builder: (context, value, child) {
-              return Text(
-                CurrencyFormatter.formatFCFA(value),
-                style: AppTypography.headlineXl.copyWith(
-                  color: Colors.white,
-                  fontSize: 28,
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${distance.toStringAsFixed(1)} km • ${duration.toStringAsFixed(0)} min • ${widget.selectedCategory?.nom ?? ''}',
-            style: AppTypography.bodySm.copyWith(
-              color: Colors.white.withOpacity(0.6),
-              fontSize: 11,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCompactCategorySummary(VehicleCategory category) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.fleetGreen.withOpacity(0.06),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.fleetGreen.withOpacity(0.2)),
-      ),
-      child: Row(
-        children: [
-          _buildCategoryIcon(
-            category,
-            size: 40,
-            iconSize: 20,
-            fallbackColor: AppColors.fleetGreen,
-            backgroundColor: AppColors.fleetGreen.withOpacity(0.12),
-            borderRadius: 10,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  category.displayName,
-                  style: AppTypography.labelLg.copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-                Text(
-                  '${category.code} • ${category.capacityDisplay}',
-                  style: AppTypography.bodySm.copyWith(fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildConfirmButton(double total) {
-    final l = AppLocalizations.of(context);
-    final isDisabled = !_termsAccepted;
-
-    return GestureDetector(
-      onTap:
-          isDisabled
-              ? null
-              : () {
-                HapticFeedback.mediumImpact();
-                _acceptPriceAndProceed();
-              },
-      child: Container(
-        height: 52,
-        decoration: BoxDecoration(
-          color: isDisabled ? AppColors.outlineVariant : AppColors.fleetGreen,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow:
-              isDisabled
-                  ? []
-                  : [
-                    BoxShadow(
-                      color: AppColors.fleetGreen.withOpacity(0.35),
-                      blurRadius: 14,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
-        ),
-        child: Center(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                LucideIcons.check,
-                color: isDisabled ? AppColors.outline : Colors.white,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                isDisabled
-                    ? l.t('booking.approveToConfirm')
-                    : l.t('booking.confirmWithPrice', {
-                      'price': CurrencyFormatter.formatFCFA(total),
-                    }),
-                style: AppTypography.labelLg.copyWith(
-                  color: isDisabled ? AppColors.outline : Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -4178,15 +4037,21 @@ class _BookingSheetState extends State<BookingSheet> {
   // ── ORDER MISSING RECOVERY STEP ──
   Widget _buildOrderMissingStep() {
     final l = AppLocalizations.of(context);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final stillMissing =
-          widget.orderResponse == null &&
-          (_uiStep == BookingStep.driver || _uiStep == BookingStep.pricing);
-      if (stillMissing) {
-        _handleOrderMissing('order missing while on driver/pricing step');
-      }
-    });
+
+    // Schedule the recovery ONCE (never call it directly from build).
+    if (!_missingRecoveryScheduled) {
+      _missingRecoveryScheduled = true;
+      frameSafe(() {
+        _missingRecoveryScheduled = false;
+        if (!mounted) return;
+        final stillMissing =
+            widget.orderResponse == null &&
+            (_uiStep == BookingStep.driver || _uiStep == BookingStep.pricing);
+        if (stillMissing) {
+          _handleOrderMissing('order missing while on driver/pricing step');
+        }
+      });
+    }
 
     return Column(
       children: [
@@ -4212,99 +4077,31 @@ class _BookingSheetState extends State<BookingSheet> {
   // ═════════════════════════════════════════════════════════════════
   // LIVE DRIVER STAGE DETECTION
   // ─────────────────────────────────────────────────────────────────
-  // Combines multiple signals to compute the driver's current stage
-  // (0=Accepted, 1=To Pickup, 2=Picked Up, 3=To Drop-off, 4=Delivered)
-  // so the progress indicator advances automatically as the trip
-  // progresses — WITHOUT requiring the backend to push granular
-  // status strings.
-  //
-  // Signals (in priority order):
-  //   1. _orderDelivered flag  → stage 4 (locked)
-  //   2. Order `status` string → granular stage hint
-  //   3. Geofencing (GPS vs pickup/dropoff) → fallback when the
-  //      backend status is just "DRIVER_ASSIGNED" or unknown
-  //   4. Movement detection (current vs previous driver pos) →
-  //      detects "picked up" = driver left pickup after arriving
-  //
-  // Stickiness: _cachedDriverStage only ever INCREASES. Once a
-  // stage is reached, the indicator stays there (or moves forward)
-  // until the booking flow resets. This prevents GPS noise from
-  // yanking the indicator backward.
-  // ═════════════════════════════════════════════════════════════════
-
   /// Public entry point used by _buildDriverProgressIndicator.
-  /// Returns the cached stage (the highest stage we've ever seen).
-  /// Never returns a value lower than the previous call — the
-  /// indicator only moves forward.
+  /// PURE READ during build: the cache commit is deferred to after the frame.
   int _getCurrentDriverStage() {
     final computed = _computeDriverStage();
     if (computed > _cachedDriverStage) {
-      _cachedDriverStage = computed;
+      final pending = computed;
+      frameSafe(() {
+        if (!mounted) return;
+        if (pending > _cachedDriverStage) _cachedDriverStage = pending;
+      });
+      return computed;
     }
     return _cachedDriverStage;
   }
 
   /// Recomputes the stage from all available signals.
-  /// May return a value LOWER than _cachedDriverStage — the caller
-  /// (_getCurrentDriverStage) takes the max so the indicator
-  /// never goes backward.
+  /// ⚠️ PURE READ — runs inside build(). No field writes here.
+  /// ★ FIX: uses the SAME status vocabulary the driver app / TOS use
+  /// (IN_PROGRESS, DRIVER_ARRIVED, ARRIVED_DESTINATION were missing).
   int _computeDriverStage() {
-    // ── Stage 4: Delivered (highest priority — local flag beats
-    // any string check, since once the delivery watch confirms
-    // DELIVERED we lock to stage 4 regardless of any later status
-    // weirdness from the backend).
     if (_orderDelivered) return 4;
-
-    final rawStatus = widget.orderResponse?.status ?? '';
-    final status = rawStatus.toUpperCase().trim();
-
-    // ── Stage 4: explicit DELIVERED / COMPLETED status
-    if (status == 'DELIVERED' || status == 'COMPLETED') return 4;
-
-    // ── Geofence-derived stage (fallback when status is generic)
+    final status = (widget.orderResponse?.status ?? '').toUpperCase().trim();
+    final statusStage = _stageFromOrderStatus(status) ?? 0;
     final geoStage = _stageFromGeofence();
-
-    // ── Granular status hints — bump the stage up if the
-    // backend explicitly tells us where the driver is.
-    switch (status) {
-      // Stage 3 — To Drop-off (driver on the way to the client)
-      case 'EN_ROUTE_DROPOFF':
-      case 'TO_DROPOFF':
-      case 'DELIVERING':
-      case 'IN_TRANSIT':
-      case 'ON_THE_WAY':
-      case 'EN_ROUTE':
-        // Backend says "on the way to dropoff" → at least stage 3.
-        // Take the max with geofence stage in case the driver is
-        // actually even closer (e.g. already at dropoff → stage 4).
-        return _maxInt(3, geoStage);
-
-      // Stage 2 — Picked Up (cargo loaded, about to leave pickup)
-      case 'PICKED_UP':
-      case 'PICKEDUP':
-      case 'CARGO_PICKED':
-      case 'LOADED':
-      case 'AT_PICKUP':
-        // Backend says "cargo loaded" → at least stage 2.
-        // Sticky-flag the pickup so the geofence logic doesn't
-        // later claim the driver hasn't reached pickup.
-        _driverReachedPickup = true;
-        _driverPickedUp = true;
-        return _maxInt(2, geoStage);
-
-      // Stage 1 — To Pickup (driver accepted and is heading to pickup)
-      case 'EN_ROUTE_PICKUP':
-      case 'TO_PICKUP':
-      case 'PICKING_UP':
-      case 'HEADING_TO_PICKUP':
-      case 'GOING_TO_PICKUP':
-        // Backend says "heading to pickup" → at least stage 1.
-        return _maxInt(1, geoStage);
-    }
-
-    // ── Stage 0 fallback — DRIVER_ASSIGNED / ACCEPTED / CONFIRMED /
-    // unknown: rely entirely on the geofence-derived stage.
-    return geoStage;
+    return _maxInt(statusStage, geoStage);
   }
 
   /// Derives a stage purely from GPS + geofencing + sticky flags.
@@ -4335,24 +4132,67 @@ class _BookingSheetState extends State<BookingSheet> {
   /// Tiny max helper (dart:math import is heavy for one line).
   int _maxInt(int a, int b) => a > b ? a : b;
 
-  /// Called from _pollDriverLocation every time we get a fresh
-  /// driver GPS fix. Updates the sticky geofence flags and
-  /// triggers a setState if the stage advanced.
-  ///
-  /// Algorithm:
-  ///   1. If driver is within _kPickupGeofenceM of pickup →
-  ///      _driverReachedPickup = true (sticky).
-  ///   2. If driver is within _kDropoffGeofenceM of dropoff →
-  ///      _driverReachedDropoff = true (sticky).
-  ///   3. If driver was at pickup AND has now moved more than
-  ///      _kMovementThresholdM away from pickup AND is closer to
-  ///      dropoff than to pickup → _driverPickedUp = true (sticky).
-  ///      This detects the moment the driver leaves pickup with
-  ///      the cargo loaded — like the "Your package has been
-  ///      picked up" notification in your screenshot.
-  ///   4. Update _lastDriverPos for the next poll.
-  ///   5. Recompute the stage and bump _cachedDriverStage if it
-  ///      advanced. Triggers setState so the indicator re-renders.
+  /// ★ Authoritative TOS status → progress stage (0..4).
+  /// Mirrors the DRIVER app's `_phaseFromApiStatus` vocabulary EXACTLY:
+  ///   DRIVER_ASSIGNED / DRIVER_ARRIVING      → 1 (to pickup)
+  ///   DRIVER_ARRIVED / AT_PICKUP             → 2 (at pickup / picking up)
+  ///   PICKED_UP                              → 2 (picked up)
+  ///   IN_PROGRESS / IN_TRANSIT               → 3 (to drop-off)  ← IN_PROGRESS
+  ///     is what TOS actually sets on PATCH /pickup (was MISSING before)
+  ///   ARRIVED_DESTINATION                    → 3 (handover pending)
+  ///   DELIVERED / COMPLETED                  → 4
+  /// Returns null for unknown statuses (geofence still applies).
+  int? _stageFromOrderStatus(String rawStatus) {
+    switch (rawStatus.toUpperCase().trim()) {
+      case 'DRIVER_ASSIGNED':
+      case 'DRIVER_ARRIVING':
+      case 'EN_ROUTE_PICKUP':
+      case 'TO_PICKUP':
+      case 'PICKING_UP':
+      case 'HEADING_TO_PICKUP':
+      case 'GOING_TO_PICKUP':
+        return 1;
+      case 'DRIVER_ARRIVED':
+      case 'AT_PICKUP':
+      case 'ARRIVED_PICKUP':
+      case 'PICKED_UP':
+      case 'PICKEDUP':
+      case 'CARGO_PICKED':
+      case 'LOADED':
+        return 2;
+      case 'IN_PROGRESS': // ★ the real post-pickup status — was missing
+      case 'IN_TRANSIT':
+      case 'EN_ROUTE_DROPOFF':
+      case 'TO_DROPOFF':
+      case 'DELIVERING':
+      case 'ON_THE_WAY':
+      case 'EN_ROUTE':
+      case 'ARRIVED_DESTINATION':
+      case 'AT_DROPOFF':
+      case 'ARRIVED_DROPOFF':
+        return 3;
+      case 'DELIVERED':
+      case 'COMPLETED':
+        return 4;
+      default:
+        return null;
+    }
+  }
+
+  /// ★ Applies an AUTHORITATIVE status to the sticky stage flags + cache.
+  /// ASYNC CONTEXTS ONLY (poll / notification handlers) — never build().
+  /// Keeps the geofence flags consistent with the backend so GPS can
+  /// legitimately push the stage further (e.g. arrived at drop-off),
+  /// and the monotonic cache guarantees it can never regress.
+  void _applyOrderStatusToStage(String rawStatus) {
+    final stage = _stageFromOrderStatus(rawStatus);
+    if (stage == null) return;
+    if (stage >= 2) _driverReachedPickup = true;
+    if (stage >= 3) _driverPickedUp = true;
+    if (stage >= 4) _driverReachedDropoff = true;
+    if (stage > _cachedDriverStage) _cachedDriverStage = stage;
+  }
+
   void _updateDriverStageFromLocation(LatLng driverPos) {
     if (!mounted) return;
     if (widget.orderResponse == null) return;
@@ -4458,55 +4298,27 @@ class _BookingSheetState extends State<BookingSheet> {
     _lastProcessedNotifId = null;
   }
 
-  // ═════════════════════════════════════════════════════════════════
-  // NOTIFICATION-DRIVEN STAGE LISTENER
-  // ─────────────────────────────────────────────────────────────────
-  // The client receives a push notification at each stage transition.
-  // We subscribe to BOTH:
-  //   1. NotificationSocketService.notificationStream — for socket
-  //      notifications (order_accepted, etc.)
-  //   2. NotificationService.historyStream — for FCM push
-  //      notifications (picked up, delivered, etc.) that arrive
-  //      via Firebase and are added to the notification history.
-  //
-  // When a stage-relevant notification arrives, we:
-  //   • Check if it belongs to the current order (by orderId)
-  //   • Map the notification type/title/message to a stage 0..4
-  //   • Bump _cachedDriverStage forward (never backward)
-  //   • If stage 4 (Delivered), call _handleOrderDelivered
-  //   • Trigger setState so the indicator re-renders
-  // ═════════════════════════════════════════════════════════════════
   void _startNotificationStageListener() {
     _notifStageSub?.cancel();
     _notifStageSub = null;
     _historyStageSub?.cancel();
     _historyStageSub = null;
 
-    // ── Check existing notifications first (in case any arrived
-    // before the listener was started — e.g. the order_accepted
-    // notification that came through FCM while the client was on
-    // the "Searching for driver" step).
-    _checkNotificationHistory();
+    // Replay notifications that arrived BEFORE the listener existed.
+    // Deferred: the replay can advance the stage to "Delivered" and show
+    // a SnackBar → illegal during build.
+    frameSafe(_checkNotificationHistory);
 
-    // ── Subscribe to the socket notification stream for real-time
-    // socket-based notifications.
     _notifStageSub = NotificationSocketService.instance.notificationStream
         .listen(
           (notification) => _handleStageNotification(notification),
           onError: (e) => print('[BookingSheet] Notif stream error: $e'),
         );
 
-    // ── Subscribe to the NotificationService history stream for
-    // FCM push notifications. This catches notifications that
-    // arrive via Firebase (not the socket) — e.g. "Your package
-    // has been picked up". The history stream broadcasts the
-    // FULL list each time a notification is added; we check only
-    // the latest (index 0) to avoid reprocessing.
     _historyStageSub = NotificationService.instance.historyStream.listen((
       history,
     ) {
       if (history.isEmpty) return;
-      // Process the latest notification (index 0 = newest).
       _handleStageNotification(history.first);
     }, onError: (e) => print('[BookingSheet] History stream error: $e'));
   }
@@ -4529,39 +4341,44 @@ class _BookingSheetState extends State<BookingSheet> {
     }
   }
 
-  /// Handles a single notification: checks if it's for the current
-  /// order, determines the stage, and bumps the cache forward.
   void _handleStageNotification(
     Map<String, dynamic> notification, {
     bool skipOrderIdCheck = false,
   }) {
+    // ── BUILD-PHASE GUARD ── (history replay can be triggered from build)
+    if (isBuildPhase) {
+      frameSafe(
+        () => _handleStageNotification(
+          notification,
+          skipOrderIdCheck: skipOrderIdCheck,
+        ),
+      );
+      return;
+    }
     if (!mounted) return;
-    if (_orderDelivered) return; // already at final stage
+    if (_orderDelivered) return;
     if (widget.orderResponse == null) return;
 
-    // ── Deduplicate: skip if we've already processed this notif ID.
+    // Deduplicate.
     final notifId = notification['id'];
     if (notifId != null && notifId == _lastProcessedNotifId) return;
 
-    // ── Check if this notification belongs to the current order.
+    // Only notifications for the CURRENT order.
     if (!skipOrderIdCheck) {
       final currentOrderId = widget.orderResponse!.id;
       final notifOrderId = _extractOrderIdFromNotification(notification);
       if (notifOrderId != null &&
           notifOrderId.isNotEmpty &&
           notifOrderId != currentOrderId) {
-        return; // notification is for a different order
+        return;
       }
     }
 
-    // ── Map the notification to a driver stage.
     final stage = _stageFromNotification(notification);
-    if (stage < 0) return; // not stage-relevant
+    if (stage < 0) return;
 
-    // Mark this notification as processed.
     _lastProcessedNotifId = notifId;
 
-    // ── Bump the cached stage forward (never backward).
     if (stage > _cachedDriverStage) {
       print(
         '[BookingSheet] 🔔 Notification advanced stage: '
@@ -4569,9 +4386,6 @@ class _BookingSheetState extends State<BookingSheet> {
         '(type=${notification['type']}, title=${notification['title']})',
       );
       _cachedDriverStage = stage;
-
-      // ── Set sticky flags based on the stage so the geofence
-      // logic stays consistent.
       if (stage >= 2) {
         _driverReachedPickup = true;
         _driverPickedUp = true;
@@ -4580,21 +4394,48 @@ class _BookingSheetState extends State<BookingSheet> {
         _driverReachedDropoff = true;
       }
 
-      // ── If the notification says "Delivered" (stage 4), trigger
-      // the delivered handler directly — this is faster than waiting
-      // for the delivery-watch poll.
       if (stage == 4 && !_orderDelivered) {
-        // Use the current order as the "fresh" order since we don't
-        // have a new one from the backend. The _handleOrderDelivered
-        // method will push it to the parent.
-        final current = widget.orderResponse!;
-        _handleOrderDelivered(current);
+        // ★ FIX (D5): fetch the AUTHORITATIVE order before declaring
+        // delivery — the parent state + snapshot must record DELIVERED,
+        // not the stale DRIVER_ASSIGNED snapshot.
+        _deliverFromNotification();
         return;
       }
 
-      // ── Trigger a rebuild so the indicator re-renders.
-      if (mounted) setState(() {});
+      setState(() {});
+      // ★ Notifications are ACCELERATORS, REST stays the source of truth:
+      // pull the authoritative status immediately so the parent order,
+      // the persisted snapshot and the indicator all converge at once.
+      _pollDeliveryStatus();
     }
+  }
+
+  /// ★ NEW — a "delivered" notification arrived. Verify with TOS, then
+  /// run the normal delivered flow with a FRESH order (status DELIVERED).
+  /// Falls back to a local DELIVERED copy if the fetch fails, so the UI
+  /// never stalls; the next poll / restore re-hydrates the real data.
+  Future<void> _deliverFromNotification() async {
+    final id = widget.orderResponse?.id;
+    OrderResponse? fresh;
+    if (id != null && id.isNotEmpty) {
+      try {
+        fresh = await BookingApiService.getOrderById(id);
+      } catch (_) {}
+    }
+    if (!mounted || _orderDelivered) return;
+    final current = widget.orderResponse;
+    if (current == null) return;
+
+    if (fresh != null && fresh.status.toUpperCase() == 'COMPLETED') {
+      _stopAllTimers();
+      _handleOrderAlreadyCompleted();
+      return;
+    }
+    final delivered =
+        (fresh != null && fresh.status.toUpperCase() == 'DELIVERED')
+            ? fresh
+            : current.copyWith(status: 'DELIVERED');
+    _handleOrderDelivered(delivered);
   }
 
   /// Extracts the orderId from a notification, checking multiple
@@ -4618,13 +4459,13 @@ class _BookingSheetState extends State<BookingSheet> {
     return null;
   }
 
-  /// Maps a notification to a driver stage 0..4.
-  /// Returns -1 if the notification is not stage-relevant.
-  ///
-  /// Checks the notification's `type`, `eventType`, `title`, and
-  /// `message` fields for keywords in BOTH English and French
-  /// (since the app supports both languages and the backend may
-  /// send notifications in either language).
+   /// Maps a notification to a driver stage 0..4 (-1 = not stage-relevant).
+  /// ★ Three layers, most reliable first:
+  ///   1. Explicit `metadata.stage` hint sent by the driver app
+  ///      (deterministic, language-proof — see driver Edit D1/D2).
+  ///   2. The driver's ACTUAL TNOT event names / templateNames
+  ///      (PACKAGE_PICKED_UP / order_pickup / order_dropoff / …).
+  ///   3. Legacy fuzzy title/message matching (EN + FR) as a fallback.
   int _stageFromNotification(Map<String, dynamic> notification) {
     final type = (notification['type'] ?? '').toString().toLowerCase();
     final eventType =
@@ -4632,16 +4473,54 @@ class _BookingSheetState extends State<BookingSheet> {
     final title = (notification['title'] ?? '').toString().toLowerCase();
     final message = (notification['message'] ?? '').toString().toLowerCase();
 
-    // Combine all text fields for keyword matching.
+    final metadata = notification['metadata'];
+    final metaEvent = (metadata is Map ? (metadata['event'] ?? '') : '')
+        .toString()
+        .toLowerCase();
+    final templateName = (notification['templateName'] ??
+            (metadata is Map ? metadata['templateName'] : '') ??
+            '')
+        .toString()
+        .toLowerCase();
+
+    // ── 1) Explicit stage hint from the driver app ──
+    final stageRaw = metadata is Map ? metadata['stage'] : null;
+    final hint =
+        stageRaw is int ? stageRaw : int.tryParse(stageRaw?.toString() ?? '');
+    if (hint != null && hint >= 0 && hint <= 4) return hint;
+
+    // ── 2) Deterministic event / template tokens ──
+    final tokens = '$type $eventType $metaEvent $templateName';
+    if (tokens.contains('package_delivered') ||
+        tokens.contains('order_delivered') ||
+        tokens.contains('delivery_completed')) {
+      return 4;
+    }
+    if (tokens.contains('driver_arrived_at_dropoff') ||
+        tokens.contains('order_dropoff') ||
+        tokens.contains('arrived_destination') ||
+        tokens.contains('order_in_transit')) {
+      return 3;
+    }
+    if (tokens.contains('package_picked_up') ||
+        tokens.contains('order_pickup') ||
+        tokens.contains('picked_up')) {
+      // Pickup CONFIRMED ⇒ cargo onboard ⇒ heading to drop-off.
+      return 3;
+    }
+    if (tokens.contains('order_accepted') ||
+        tokens.contains('driver_assigned')) {
+      return 0;
+    }
+    if (tokens.contains('order_cancelled') ||
+        tokens.contains('cancelled_by_driver')) {
+      return -1; // cancellation is handled by the order poll (flow reset)
+    }
+
+    // ── 3) Legacy fuzzy text matching (EN + FR) ──
     final allText = '$type $eventType $title $message';
 
-    // ── Stage 4 — Delivered ──
-    if (type.contains('deliver') ||
-        type.contains('completed') ||
-        type.contains('order_delivered') ||
-        type.contains('delivery_completed') ||
-        eventType.contains('order_delivered') ||
-        allText.contains('delivered') ||
+    if (allText.contains('delivered') ||
         allText.contains('has been delivered') ||
         allText.contains('order delivered') ||
         allText.contains('livré') ||
@@ -4649,16 +4528,7 @@ class _BookingSheetState extends State<BookingSheet> {
         allText.contains('commande livrée')) {
       return 4;
     }
-
-    // ── Stage 3 — To Drop-off (en route to delivery) ──
-    if (type.contains('en_route_dropoff') ||
-        type.contains('to_dropoff') ||
-        type.contains('to_drop_off') ||
-        type.contains('delivering') ||
-        type.contains('in_transit') ||
-        type.contains('on_the_way') ||
-        type.contains('en_route') ||
-        allText.contains('heading to drop') ||
+    if (allText.contains('heading to drop') ||
         allText.contains('on the way to delivery') ||
         allText.contains('on the way to drop') ||
         allText.contains('en route to drop') ||
@@ -4668,16 +4538,7 @@ class _BookingSheetState extends State<BookingSheet> {
         allText.contains('en route pour la livraison')) {
       return 3;
     }
-
-    // ── Stage 2 — Picked Up (cargo loaded) ──
-    if (type.contains('picked_up') ||
-        type.contains('pickedup') ||
-        type.contains('picked-up') ||
-        type.contains('cargo_picked') ||
-        type.contains('package_picked') ||
-        type.contains('loaded') ||
-        type.contains('at_pickup') ||
-        allText.contains('picked up') ||
+    if (allText.contains('picked up') ||
         allText.contains('has been picked') ||
         allText.contains('package has been picked') ||
         allText.contains('cargo loaded') ||
@@ -4686,36 +4547,21 @@ class _BookingSheetState extends State<BookingSheet> {
         allText.contains('recupere') ||
         allText.contains('colis récupéré') ||
         allText.contains('a récupéré')) {
-      return 2;
+      return 3; // pickup confirmed → to drop-off (matches layer 2)
     }
-
-    // ── Stage 1 — To Pickup (driver heading to pickup) ──
-    if (type.contains('en_route_pickup') ||
-        type.contains('to_pickup') ||
-        type.contains('picking_up') ||
-        type.contains('heading_to_pickup') ||
-        type.contains('going_to_pickup') ||
-        allText.contains('heading to pickup') ||
+    if (allText.contains('heading to pickup') ||
         allText.contains('on the way to pickup') ||
         allText.contains('en route to pickup') ||
         allText.contains('vers enlèvement') ||
         allText.contains('vers enlevement') ||
-        allText.contains('en route pour l')) {
+        allText.contains("en route pour l")) {
       return 1;
     }
-
-    // ── Stage 0 — Accepted (order_accepted event) ──
-    if (type.contains('order_accepted') ||
-        type.contains('accepted') ||
-        type.contains('assigned') ||
-        eventType.contains('order_accepted') ||
-        allText.contains('driver has accepted') ||
+    if (allText.contains('driver has accepted') ||
         allText.contains('chauffeur affecté') ||
         allText.contains('chauffeur a accepté')) {
       return 0;
     }
-
-    // Not stage-relevant.
     return -1;
   }
 
@@ -5468,12 +5314,14 @@ class _BookingSheetState extends State<BookingSheet> {
     });
   }
 
-  /// Backend confirmed completion (or order already completed) →
-  /// reset the flow + success feedback.
   void _handleOrderCompleted({String? message}) {
+    if (isBuildPhase) {
+      frameSafe(() => _handleOrderCompleted(message: message));
+      return;
+    }
     if (!mounted) return;
-    final l = AppLocalizations.of(context);
 
+    final l = AppLocalizations.of(context);
     _stopAllTimers();
     _driverAssigned = false;
     _driverProfile = null;
@@ -5481,12 +5329,12 @@ class _BookingSheetState extends State<BookingSheet> {
     _orderDelivered = false;
     _completingOrder = false;
     _lastVerifiedOrderId = null;
+    _missingRecoveryScheduled = false;
 
-    // Same contract as cancel: parent clears order + route + selections.
     widget.onReset();
     _goToStep(BookingStep.welcome);
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    safeSnackBar(
       SnackBar(
         content: Row(
           children: [
@@ -5777,29 +5625,35 @@ class _BookingSheetState extends State<BookingSheet> {
   }
 
   void _handleOrderCancelled() {
-    print('[BookingSheet] Order cancelled — resetting booking flow');
-    widget.onReset();
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(LucideIcons.check, color: Colors.white, size: 18),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                AppLocalizations.of(context).t('booking.orderCancelledSuccess'),
+    frameSafe(() {
+      if (!mounted) return;
+      print('[BookingSheet] Order cancelled — resetting booking flow');
+      widget.onReset();
+      safeSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(LucideIcons.check, color: Colors.white, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  AppLocalizations.of(
+                    context,
+                  ).t('booking.orderCancelledSuccess'),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
+          backgroundColor: AppColors.fleetGreen,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          margin: const EdgeInsets.all(16),
+          duration: const Duration(seconds: 3),
         ),
-        backgroundColor: AppColors.fleetGreen,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 3),
-      ),
-    );
+      );
+    });
   }
 
   Widget _buildCancelOrderButton() {

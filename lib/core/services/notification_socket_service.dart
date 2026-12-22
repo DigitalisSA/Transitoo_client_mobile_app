@@ -47,16 +47,18 @@ class NotificationSocketService {
   Timer? _tokenRefreshTimer;
   static const _tokenRefreshInterval = Duration(minutes: 12);
 
-  final StreamController<Map<String, dynamic>> _notificationController = StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _notificationController =
+      StreamController<Map<String, dynamic>>.broadcast();
 
-  Stream<Map<String, dynamic>> get notificationStream => _notificationController.stream;
+  Stream<Map<String, dynamic>> get notificationStream =>
+      _notificationController.stream;
   bool get isConnected => _isConnected;
 
   final StreamController<Map<String, dynamic>> _orderAcceptedController =
-    StreamController<Map<String, dynamic>>.broadcast();
+      StreamController<Map<String, dynamic>>.broadcast();
 
   Stream<Map<String, dynamic>> get orderAcceptedStream =>
-    _orderAcceptedController.stream;
+      _orderAcceptedController.stream;
 
   // ═══════════════════════════════════════════════════════════════
   //  CONNECT
@@ -173,15 +175,37 @@ class NotificationSocketService {
         print('[NotiSocket] 📩 order:accepted');
         _handleOrderAccepted(data);
       })
+      // ★ FIX (D3): forward ALL order-lifecycle notifications, not just
+      // 'order_accepted'. The driver sends order_pickup / order_dropoff /
+      // order_delivered via TNOT — they were silently DROPPED here, which
+      // starved BookingSheet's stage listener AND the notification history.
       ..on('notification:new', (data) {
         print('[NotiSocket] 📩 notification:new');
-        if (data['type'] == 'order_accepted') _handleOrderAccepted(data);
+        _handleGenericNotification(data);
       })
+      // ★ Defensive: TNOT may also emit dedicated lifecycle events.
+      // Listening to extra names is harmless if the server never emits them.
+      ..on('order:picked_up', (d) => _handleLifecycleEvent(d, 'order_pickup'))
+      ..on(
+        'order:in_transit',
+        (d) => _handleLifecycleEvent(d, 'order_in_transit'),
+      )
+      ..on(
+        'order:arrived_dropoff',
+        (d) => _handleLifecycleEvent(d, 'order_dropoff'),
+      )
+      ..on(
+        'order:delivered',
+        (d) => _handleLifecycleEvent(d, 'order_delivered'),
+      )
+      ..on(
+        'order:cancelled',
+        (d) => _handleLifecycleEvent(d, 'order_cancelled'),
+      )
+      ..on('order:status', (d) => _handleLifecycleEvent(d, 'order_status'))
       ..onDisconnect((_) {
         _isConnected = false;
         print('[NotiSocket] ⚠ Disconnected');
-        // Don't schedule reconnect here — let connectivity handle it
-        // Only schedule if network is available (server may have restarted)
         if (ConnectivityService.instance.isAvailable) {
           _scheduleReconnect();
         }
@@ -214,9 +238,10 @@ class NotificationSocketService {
     final Map<String, dynamic> notification =
         data is Map<String, dynamic> ? data : {'raw': data};
 
-    final metadata = notification['metadata'] is Map<String, dynamic>
-        ? notification['metadata'] as Map<String, dynamic>
-        : <String, dynamic>{};
+    final metadata =
+        notification['metadata'] is Map<String, dynamic>
+            ? notification['metadata'] as Map<String, dynamic>
+            : <String, dynamic>{};
 
     final templateVars =
         metadata['templateVariables'] is Map<String, dynamic>
@@ -242,6 +267,108 @@ class NotificationSocketService {
 
     _notificationController.add(enriched);
     _orderAcceptedController.add(enriched);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  ORDER LIFECYCLE NOTIFICATIONS (pickup / dropoff / delivered / …)
+  // ═══════════════════════════════════════════════════════════════
+
+  /// Notification types that represent order progress. Anything carrying
+  /// an orderId is also forwarded (future-proof for new TNOT templates).
+  static const Set<String> _lifecycleTypes = {
+    'order_pickup',
+    'order_picked_up',
+    'package_picked_up',
+    'order_dropoff',
+    'order_arrived',
+    'driver_arrived_at_dropoff',
+    'order_in_transit',
+    'order_delivered',
+    'package_delivered',
+    'delivery_completed',
+    'order_cancelled',
+    'order_status',
+  };
+
+  void _handleGenericNotification(dynamic data) {
+    if (data is! Map<String, dynamic>) return;
+    final type = (data['type'] ?? '').toString().toLowerCase();
+
+    // Acceptance keeps its dedicated path (HomeScreen listens to
+    // orderAcceptedStream to switch the sheet to "driver assigned").
+    if (type == 'order_accepted') {
+      _handleOrderAccepted(data);
+      return;
+    }
+
+    final metadata = data['metadata'];
+    final hasOrderId =
+        data['orderId'] != null ||
+        (metadata is Map &&
+            (metadata['orderId'] != null || metadata['order_id'] != null));
+    final event = (metadata is Map ? (metadata['event'] ?? '') : '').toString();
+
+    if (_lifecycleTypes.contains(type) ||
+        type.startsWith('order') ||
+        (hasOrderId && (event.isNotEmpty || data['templateName'] != null))) {
+      _handleOrderLifecycleNotification(data, type);
+    } else {
+      print(
+        '[NotiSocket] notification:new type="$type" — not order-related, ignored',
+      );
+    }
+  }
+
+  void _handleLifecycleEvent(dynamic data, String fallbackType) {
+    print('[NotiSocket] 📩 lifecycle event: $fallbackType');
+    if (data is! Map<String, dynamic>) return;
+    _handleOrderLifecycleNotification(data, fallbackType);
+  }
+
+  /// Enriches a lifecycle notification exactly like _handleOrderAccepted,
+  /// but PRESERVES the real type/event (pickup ≠ accepted!) and publishes
+  /// ONLY to notificationStream:
+  ///   → NotificationService history (Messages screen + FCM parity)
+  ///   → BookingSheet._notifStageSub (progress indicator acceleration)
+  /// It must NEVER touch _orderAcceptedController — HomeScreen would
+  /// misinterpret a pickup/delivered event as a new driver assignment.
+  void _handleOrderLifecycleNotification(
+    Map<String, dynamic> notification,
+    String fallbackType,
+  ) {
+    final metadata =
+        notification['metadata'] is Map<String, dynamic>
+            ? notification['metadata'] as Map<String, dynamic>
+            : <String, dynamic>{};
+    final templateVars =
+        metadata['templateVariables'] is Map<String, dynamic>
+            ? metadata['templateVariables'] as Map<String, dynamic>
+            : <String, dynamic>{};
+
+    final type = (notification['type'] ?? fallbackType).toString();
+
+    final enriched = {
+      ...notification,
+      'type': type,
+      'orderId':
+          notification['orderId'] ??
+          metadata['orderId'] ??
+          metadata['order_id'],
+      'driverId': notification['driverId'] ?? metadata['driverId'],
+      'driverName': metadata['driverName'] ?? templateVars['driver_name'],
+      'pickupAddress':
+          metadata['pickupAddress'] ?? templateVars['pickup_address'],
+      'dropoffAddress':
+          metadata['dropoffAddress'] ?? templateVars['dropoff_address'],
+      'eventType': type.toLowerCase(),
+      'receivedAt': DateTime.now().toIso8601String(),
+    };
+
+    print(
+      '[NotiSocket] ➡ lifecycle forwarded: type=$type '
+      'orderId=${enriched['orderId']}',
+    );
+    _notificationController.add(enriched);
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -275,8 +402,9 @@ class NotificationSocketService {
     _connectivitySub?.cancel();
     ConnectivityService.instance.startMonitoring();
 
-    _connectivitySub =
-        ConnectivityService.instance.connectivityStream.listen((hasConnection) {
+    _connectivitySub = ConnectivityService.instance.connectivityStream.listen((
+      hasConnection,
+    ) {
       if (hasConnection) {
         // ── Network RESTORED ──
         // Cancel any pending timer, reset attempts, do ONE fresh reconnect
@@ -314,11 +442,16 @@ class NotificationSocketService {
     _reconnectAttempts++;
     final delay = _calculateBackoffDelay();
 
-    print('[NotiSocket] Scheduling reconnect in ${delay}ms (attempt $_reconnectAttempts)');
+    print(
+      '[NotiSocket] Scheduling reconnect in ${delay}ms (attempt $_reconnectAttempts)',
+    );
 
     _reconnectTimer = Timer(Duration(milliseconds: delay), () {
       _reconnectTimer = null;
-      if (_shouldReconnect && !_isConnected && !_isDisposed && !_isReconnecting) {
+      if (_shouldReconnect &&
+          !_isConnected &&
+          !_isDisposed &&
+          !_isReconnecting) {
         if (ConnectivityService.instance.isAvailable) {
           _reconnectNow();
         }
