@@ -109,7 +109,6 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
     if (!mounted) return;
 
     if (result['success'] == true) {
-      _showSnackBar(l.t('profile.profileSaved'), isError: false);
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const HomeScreen()),
         (route) => false,
@@ -234,72 +233,70 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen>
                 const SizedBox(height: 20),
 
                 // Verified phone (read-only — it IS the login identity)
-                if (_verifiedPhone != null && _verifiedPhone!.isNotEmpty) ...[
-                  _buildLabel(l.t('profile.phone')),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 16,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.inputBackground,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.outlineVariant),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          LucideIcons.phone,
-                          color: AppColors.outline,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            _verifiedPhone!,
-                            style: AppTypography.bodyMd.copyWith(
-                              color: AppColors.onSurface,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.fleetGreen.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                LucideIcons.circle_check,
-                                size: 13,
-                                color: AppColors.fleetGreen,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                l.t('common.verified'),
-                                style: AppTypography.labelMd.copyWith(
-                                  color: AppColors.fleetGreen,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 40),
-                ] else
-                  const SizedBox(height: 20),
-
+                // if (_verifiedPhone != null && _verifiedPhone!.isNotEmpty) ...[
+                //   _buildLabel(l.t('profile.phone')),
+                //   const SizedBox(height: 8),
+                //   Container(
+                //     padding: const EdgeInsets.symmetric(
+                //       horizontal: 16,
+                //       vertical: 16,
+                //     ),
+                //     decoration: BoxDecoration(
+                //       color: AppColors.inputBackground,
+                //       borderRadius: BorderRadius.circular(12),
+                //       border: Border.all(color: AppColors.outlineVariant),
+                //     ),
+                //     child: Row(
+                //       children: [
+                //         const Icon(
+                //           LucideIcons.phone,
+                //           color: AppColors.outline,
+                //           size: 20,
+                //         ),
+                //         const SizedBox(width: 12),
+                //         Expanded(
+                //           child: Text(
+                //             _verifiedPhone!,
+                //             style: AppTypography.bodyMd.copyWith(
+                //               color: AppColors.onSurface,
+                //               fontWeight: FontWeight.w600,
+                //             ),
+                //           ),
+                //         ),
+                //         Container(
+                //           padding: const EdgeInsets.symmetric(
+                //             horizontal: 10,
+                //             vertical: 4,
+                //           ),
+                //           decoration: BoxDecoration(
+                //             color: AppColors.fleetGreen.withOpacity(0.12),
+                //             borderRadius: BorderRadius.circular(20),
+                //           ),
+                //           child: Row(
+                //             mainAxisSize: MainAxisSize.min,
+                //             children: [
+                //               const Icon(
+                //                 LucideIcons.circle_check,
+                //                 size: 13,
+                //                 color: AppColors.fleetGreen,
+                //               ),
+                //               const SizedBox(width: 4),
+                //               Text(
+                //                 l.t('common.verified'),
+                //                 style: AppTypography.labelMd.copyWith(
+                //                   color: AppColors.fleetGreen,
+                //                   fontWeight: FontWeight.w700,
+                //                   fontSize: 11,
+                //                 ),
+                //               ),
+                //             ],
+                //           ),
+                //         ),
+                //       ],
+                //     ),
+                //   ),
+                //   const SizedBox(height: 40),
+                // ] else
                 CustomButton(
                   text: l.t('common.done'),
                   onPressed: _handleSave,

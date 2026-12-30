@@ -142,7 +142,6 @@ class _MainLayoutState extends State<MainLayout> {
   bool _isAvatarHiddenForCurrentRoute() {
     final route = widget.currentRoute ?? AppRouter.currentRoute;
     return route == AppRoutes.home ||
-        route == AppRoutes.messages ||
         route == AppRoutes.rental;
   }
 

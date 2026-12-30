@@ -8,7 +8,6 @@
 import 'package:flutter/material.dart';
 
 import '../../screens/home_screen.dart';
-import '../../screens/messages_screen.dart';
 import '../../screens/profile_screen.dart';
 import '../../screens/rental/rental_catalogue_screen.dart';
 
@@ -17,7 +16,6 @@ class AppRoutes {
   AppRoutes._();
 
   static const String home = '/home';
-  static const String messages = '/messages';
   static const String rental = '/rental';
   static const String profile = '/profile';
 }
@@ -33,7 +31,6 @@ class AppRouter {
   /// widget a tab route maps to.
   static final Map<String, WidgetBuilder> _routes = {
     AppRoutes.home: (_) => const HomeScreen(),
-    AppRoutes.messages: (_) => const MessagesScreen(),
     AppRoutes.rental: (_) => const RentalCatalogueScreen(),
     AppRoutes.profile: (_) => const ProfileScreen(),
   };

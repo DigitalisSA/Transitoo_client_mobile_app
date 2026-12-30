@@ -1,18 +1,4 @@
 // lib/core/widgets/location_autocomplete_field.dart
-// Free geocoding autocomplete — OpenStreetMap Nominatim.
-//
-// UX REDESIGN (keyboard-aware, INLINE suggestions — no Overlay):
-//  - Suggestions render directly BELOW the field, inside the booking
-//    sheet's scroll view → never hidden behind the keyboard.
-//  - BookingSheet listens to [onFocusChanged] and expands into a
-//    near-fullscreen "search panel" while a field is focused.
-//  - Optional external [focusNode] lets the sheet chain
-//    pickup → delivery automatically after a selection.
-//  - Debounced search (600 ms — Nominatim's 1 req/s policy).
-//  - "Use current location" row when focused & empty.
-//  - "Use '<text>'" manual fallback when search fails / returns nothing.
-//  - Keyboard "search" action: selects the first result if any,
-//    otherwise triggers a new search.
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -61,8 +47,7 @@ class LocationAutocompleteField extends StatefulWidget {
       _LocationAutocompleteFieldState();
 }
 
-class _LocationAutocompleteFieldState
-    extends State<LocationAutocompleteField> {
+class _LocationAutocompleteFieldState extends State<LocationAutocompleteField> {
   final TextEditingController _controller = TextEditingController();
   FocusNode? _internalFocusNode; // only if no external node is provided
   Timer? _debounce;
@@ -71,6 +56,7 @@ class _LocationAutocompleteFieldState
   bool _isSearching = false;
   List<LocationPlace> _results = const [];
   bool _showUseText = false;
+  bool _resolvingCurrentLocation = false;
   String _lastQuery = '';
 
   FocusNode get _focusNode =>
@@ -81,6 +67,7 @@ class _LocationAutocompleteFieldState
   /// Panel is visible while focused AND (searching | results | fallback |
   /// empty text → "use current location" row).
   bool get _showSuggestions {
+    if (_resolvingCurrentLocation) return true;
     if (!_focused) return false;
     if (_isSearching || _results.isNotEmpty || _showUseText) return true;
     return _controller.text.trim().isEmpty && !_hasSelection;
@@ -138,9 +125,13 @@ class _LocationAutocompleteFieldState
       }
     } else {
       _debounce?.cancel();
-      _results = const [];
-      _showUseText = false;
-      _isSearching = false;
+      // Keep the panel content while the GPS / permission flow is running
+      // (the system dialog temporarily steals focus from this field).
+      if (!_resolvingCurrentLocation) {
+        _results = const [];
+        _showUseText = false;
+        _isSearching = false;
+      }
     }
   }
 
@@ -207,8 +198,13 @@ class _LocationAutocompleteFieldState
   }
 
   Future<void> _useCurrentLocation() async {
-    _focusNode.unfocus(); // closes keyboard → sheet collapses via parent
-    await widget.onUseCurrentLocation?.call();
+    if (_resolvingCurrentLocation) return; // no double GPS flow
+    setState(() => _resolvingCurrentLocation = true);
+    try {
+      await widget.onUseCurrentLocation?.call();
+    } finally {
+      if (mounted) setState(() => _resolvingCurrentLocation = false);
+    }
   }
 
   Future<void> _useText(String text) async {
@@ -220,11 +216,10 @@ class _LocationAutocompleteFieldState
     final LocationPlace result =
         place ??
         LocationPlace(
-          // Manual fallback: place the text at the default city center.
           id: 'manual_${DateTime.now().millisecondsSinceEpoch}',
           name: text,
           address: text,
-          latLng: const LatLng(3.8480, 11.5021),
+          latLng: kCameroonCenter,
         );
 
     if (!mounted) return;
@@ -257,7 +252,36 @@ class _LocationAutocompleteFieldState
     final query = _controller.text.trim();
     final children = <Widget>[];
 
-    if (_isSearching) {
+    if (_resolvingCurrentLocation) {
+      // GPS / permission flow in progress — visible feedback, panel alive.
+      children.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          child: Row(
+            children: [
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: AppColors.fleetGreen,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  l.t('booking.detectingLocation'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else if (_isSearching) {
       children.add(
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -294,10 +318,7 @@ class _LocationAutocompleteFieldState
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
           child: Text(
             l.t('map.apiLimitHint'),
-            style: TextStyle(
-              fontSize: 11,
-              color: AppColors.onSurfaceVariant,
-            ),
+            style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
           ),
         ),
       );
@@ -308,7 +329,9 @@ class _LocationAutocompleteFieldState
           onTap: () => _useText(query),
         ),
       );
-    } else if (query.isEmpty && widget.onUseCurrentLocation != null) {
+    } else if (query.isEmpty &&
+        !_hasSelection &&
+        widget.onUseCurrentLocation != null) {
       // Empty field → "use current location" shortcut.
       children.add(
         _actionTile(

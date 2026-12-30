@@ -2,6 +2,11 @@
 class ApiConstants {
   ApiConstants._();
 
+  // ── App updates & access control (TNOT) ──
+  static const String appVersionEndpoint = '$notiBaseUrl/api/app/version';
+  static const String deviceRegisterEndpoint = '$notiBaseUrl/api/app/devices/register';
+  static const String accessCheckEndpoint = '$notiBaseUrl/api/app/access';
+
   // ── Client Service (TCS) ──
   static const String baseUrl = 'https://tcs.digitalissa.com/api/v1';
   static const String wsUrl = 'https://tcs.digitalissa.com';

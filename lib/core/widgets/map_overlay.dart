@@ -1,14 +1,4 @@
 // lib/core/widgets/map_overlay.dart
-// Free, production-ready map — flutter_map + OpenStreetMap tiles.
-//  - OSM raster tiles (style swapping via TransitooMapStyle.tileUrlTemplate)
-//  - MINIMALIST route: thin core line + subtle white casing (Uber-like)
-//  - AVATAR driver marker: driver photo / free generated avatar (DiceBear)
-//    with initials fallback, heading chevron badge, animated movement
-//  - Fully custom Flutter-widget markers (pickup / delivery / user)
-//  - GPS accuracy circle + live user dot (geolocator stream)
-//  - Camera fit NOW INCLUDES the driver + refits when the driver first
-//    appears (fix: driver marker rendered off-screen)
-// No Google Maps, no API key. Same public API as the previous overlay.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -22,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../localization/app_localizations.dart';
 import '../theme/app_colors.dart';
 import '../utils/location_utils.dart';
+import '../services/location_service.dart';
 
 /// Central place to restyle the map — swap tile servers, colors, widths.
 class TransitooMapStyle {
@@ -86,8 +77,7 @@ class MapOverlay extends StatefulWidget {
   State<MapOverlay> createState() => _MapOverlayState();
 }
 
-class _MapOverlayState extends State<MapOverlay>
-    with TickerProviderStateMixin {
+class _MapOverlayState extends State<MapOverlay> with TickerProviderStateMixin {
   final MapController _mapController = MapController();
 
   StreamSubscription<Position>? _positionStream;
@@ -157,7 +147,6 @@ class _MapOverlayState extends State<MapOverlay>
 
   // ═══════════════════════════════════════════════════════════
   // LOCATION (permission flow + live stream for the blue dot)
-  // ═══════════════════════════════════════════════════════════
   Future<void> _initLocation() async {
     if (!mounted) return;
     // Idempotent — safe when called from BOTH initState and
@@ -167,29 +156,20 @@ class _MapOverlayState extends State<MapOverlay>
     setState(() => _isLocating = true);
 
     try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        if (mounted) setState(() => _isLocating = false);
-        return;
-      }
-
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          if (mounted) setState(() => _isLocating = false);
-          return;
-        }
-      }
-      if (permission == LocationPermission.deniedForever) {
+      // Shared, serialized permission gate — the booking sheet may be
+      // requesting permission at the same time; both await ONE dialog.
+      final granted = await LocationService.handlePermission();
+      if (!granted) {
         if (mounted) setState(() => _isLocating = false);
         return;
       }
 
       final position = await Geolocator.getCurrentPosition(
-        locationSettings: LocationSettings(accuracy: LocationAccuracy.high),
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
       );
-
       if (mounted) {
         setState(() {
           _currentPosition = position;
@@ -281,8 +261,7 @@ class _MapOverlayState extends State<MapOverlay>
     return (_toDeg(math.atan2(y, x)) + 360) % 360;
   }
 
-  double _distanceM(LatLng a, LatLng b) =>
-      calculateDistanceKm(a, b) * 1000.0;
+  double _distanceM(LatLng a, LatLng b) => calculateDistanceKm(a, b) * 1000.0;
 
   double _toRad(double deg) => deg * math.pi / 180.0;
   double _toDeg(double rad) => rad * 180.0 / math.pi;
@@ -430,10 +409,9 @@ class _MapOverlayState extends State<MapOverlay>
         p.longitude <= 180;
   }
 
-  List<LatLng> _validRoutePoints() =>
-      (widget.routePoints ?? const [])
-          .where(_isValidLatLng)
-          .toList(growable: false);
+  List<LatLng> _validRoutePoints() => (widget.routePoints ?? const [])
+      .where(_isValidLatLng)
+      .toList(growable: false);
 
   // ═══════════════════════════════════════════════════════════
   // BUILD
@@ -482,8 +460,7 @@ class _MapOverlayState extends State<MapOverlay>
             ),
 
             // ── GPS accuracy circle (meters) ──
-            if (accuracyCircle != null)
-              CircleLayer(circles: [accuracyCircle]),
+            if (accuracyCircle != null) CircleLayer(circles: [accuracyCircle]),
 
             // ── Route polyline: MINIMALIST thin core + white casing ──
             if (route.length >= 2)
@@ -554,21 +531,14 @@ class _MapOverlayState extends State<MapOverlay>
           ),
 
         // ── OSM attribution (REQUIRED — free tiles condition) ──
-        const Positioned(
-          right: 0,
-          bottom: 0,
-          child: _MapAttribution(),
-        ),
+        const Positioned(right: 0, bottom: 0, child: _MapAttribution()),
       ],
     );
   }
 
   CircleMarker? _buildAccuracyCircle() {
     if (!widget.showUserLocation || _currentPosition == null) return null;
-    final p = LatLng(
-      _currentPosition!.latitude,
-      _currentPosition!.longitude,
-    );
+    final p = LatLng(_currentPosition!.latitude, _currentPosition!.longitude);
     return CircleMarker(
       point: p,
       radius: _currentPosition!.accuracy,
@@ -745,11 +715,7 @@ class _DriverMarker extends StatelessWidget {
   final String? avatarUrl; // backend photo OR DiceBear URL (nullable)
   final String? driverName; // initials fallback
 
-  const _DriverMarker({
-    required this.bearing,
-    this.avatarUrl,
-    this.driverName,
-  });
+  const _DriverMarker({required this.bearing, this.avatarUrl, this.driverName});
 
   String get _initials {
     final parts =
@@ -877,10 +843,7 @@ class _UserLocationDot extends StatelessWidget {
               color: Colors.white,
               shape: BoxShape.circle,
               boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.2),
-                  blurRadius: 6,
-                ),
+                BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 6),
               ],
             ),
           ),

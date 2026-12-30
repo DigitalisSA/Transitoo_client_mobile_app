@@ -1,7 +1,7 @@
 name: client_app
 description: "client app for transitoo, transport"
 publish_to: 'none'
-version: 0.1.0
+version: 1.0.0+1
 
 environment:
   sdk: ^3.7.0
@@ -11,7 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   # ═══════════════════════════════════════════════════════════
-  # FREE MAP STACK — replaces google_maps_flutter.
+  # FREE MAP STACK — replaces google_maps_flutter.flutterr rn
   # flutter_map = OSM tiles + fully custom Flutter-widget markers;
   # latlong2 = the LatLng type used everywhere (API-compatible with
   # the Google LatLng for .latitude/.longitude/LatLng(lat,lng)).
@@ -43,14 +43,26 @@ dependencies:
   permission_handler: ^12.0.3
   firebase_messaging: ^16.4.1
   firebase_core: ^4.11.0
+  package_info_plus: ^9.0.1
+  path_provider: ^2.1.7
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.4
 
 flutter:
   # Keep true — the animated driver marker uses Icons.navigation (Material).
   uses-material-design: true
   assets:
    - assets/images/
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/icon.png"
+  remove_alpha_ios: true
+  adaptive_icon_background: "#12A11E"
+  adaptive_icon_foreground: "assets/icon/foreground.png"
+  adaptive_icon_foreground_inset: 0

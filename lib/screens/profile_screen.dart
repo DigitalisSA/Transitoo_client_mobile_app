@@ -16,6 +16,7 @@ import '../core/services/user_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/widgets/main_layout.dart';
+import '../core/services/app_update_service.dart';
 import 'phone_number_screen.dart';
 
 // ─── Models ─────────────────────────────────────────────────────────────
@@ -1377,6 +1378,17 @@ class _ProfileScreenState extends State<ProfileScreen>
             iconColor: AppColors.deepNavy,
             title: _getProfile('privacyPolicy'),
             onTap: () => _showComingSoon(_getProfile('privacyPolicy')),
+          ),
+          _buildActionRow(
+            icon: LucideIcons.refresh_cw,
+            iconColor: AppColors.deepNavy,
+            title: _getProfile('checkUpdates'),
+            onTap: () async {
+              final found = await AppUpdateService.instance.checkAndPromptNow();
+              if (!found && mounted) {
+                _showSnackBar(_getProfile('upToDate'), isError: false);
+              }
+            },
           ),
         ],
       ),

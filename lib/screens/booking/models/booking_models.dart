@@ -82,11 +82,18 @@ class BookingState {
 }
 
 // ═══════════════════════════════════════════════════════════
-// NEW API MODELS — append to existing booking_models.dart
+// VEHICLE CATEGORY
+// ★ ID CONTRACT (the broadcast bug):
+//   • `id`        = TVS CATEGORY id → the ONLY value TOS accepts
+//                   as `vehicleTypeId` (Pickup=6, Citadine=5, Camion=4).
+//   • `familleId` = family grouping ONLY. It COLLIDES across
+//                   categories (Citadine.famille_id=6 == Pickup.id)
+//                   and must NEVER be sent as vehicleTypeId.
+//   • ApiVehicle.id (17/20/…) is a VEHICLE id — never a category id.
 // ═══════════════════════════════════════════════════════════
-
 class VehicleCategory {
   final int id;
+  final int? familleId; // family only — NOT the order vehicleTypeId
   final String nom;
   final String code;
   final String? descriptionFr;
@@ -98,9 +105,11 @@ class VehicleCategory {
   final int nombreRoues;
   final int capacitePassagers;
   final List<ApiVehicle> vehicules;
+  final int vehiculesCount;
 
-  VehicleCategory({
+  const VehicleCategory({
     required this.id,
+    this.familleId,
     required this.nom,
     required this.code,
     this.descriptionFr,
@@ -111,31 +120,32 @@ class VehicleCategory {
     required this.prixBaseKm,
     required this.nombreRoues,
     required this.capacitePassagers,
-    required this.vehicules,
-  });
+    this.vehicules = const [],
+    int? vehiculesCount,
+  }) : vehiculesCount = vehiculesCount ?? vehicules.length;
 
   factory VehicleCategory.fromJson(Map<String, dynamic> json) {
-    final vehicules = (json['vehicules'] as List<dynamic>? ?? [])
-        .map((e) => ApiVehicle.fromJson(e))
-        .toList();
-
+    final list =
+        (json['vehicules'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ApiVehicle.fromJson)
+            .toList();
     return VehicleCategory(
-      id: json['id'] as int,
-      nom: json['nom'] as String,
-      code: json['code'] as String,
+      // ★ CATEGORY id — never famille_id, never a vehicle id.
+      id: _toInt(json['id']),
+      familleId: json['famille_id'] == null ? null : _toInt(json['famille_id']),
+      nom: _toStr(json['nom']),
+      code: _toStr(json['code']),
       descriptionFr: json['description_fr'] as String?,
       descriptionEn: json['description_en'] as String?,
       iconUrl: json['icon_url'] as String?,
-      tarifBase:
-          double.tryParse(json['tarif_base']?.toString() ?? '0') ?? 0,
-      capaciteChargeKg:
-          double.tryParse(json['capacite_charge_kg']?.toString() ?? '0') ??
-              0,
-      prixBaseKm:
-          double.tryParse(json['prix_base_km']?.toString() ?? '0') ?? 0,
-      nombreRoues: json['nombre_roues'] as int? ?? 0,
-      capacitePassagers: json['capacite_passagers'] as int? ?? 0,
-      vehicules: vehicules,
+      tarifBase: _toDouble(json['tarif_base']),
+      capaciteChargeKg: _toDouble(json['capacite_charge_kg']),
+      prixBaseKm: _toDouble(json['prix_base_km']),
+      nombreRoues: _toInt(json['nombre_roues']),
+      capacitePassagers: _toInt(json['capacite_passagers']),
+      vehicules: list,
+      vehiculesCount: _toInt(json['vehicules_count'], fallback: list.length),
     );
   }
 
@@ -144,36 +154,52 @@ class VehicleCategory {
   String get capacityDisplay => '${capaciteChargeKg.toStringAsFixed(0)} kg';
 }
 
+// ── Individual vehicle (nested under a category). Its `id` is a
+//    VEHICLE id — it must never be used as the order vehicleTypeId.
 class ApiVehicle {
   final int id;
-  final String vin;
+  final String? vin;
   final String immatriculation;
   final String marque;
   final String modele;
   final String statut;
 
-  ApiVehicle({
+  const ApiVehicle({
     required this.id,
-    required this.vin,
+    this.vin,
     required this.immatriculation,
     required this.marque,
     required this.modele,
     required this.statut,
   });
 
-  factory ApiVehicle.fromJson(Map<String, dynamic> json) {
-    return ApiVehicle(
-      id: json['id'] as int,
-      vin: json['vin'] as String? ?? '',
-      immatriculation: json['immatriculation'] as String? ?? '',
-      marque: json['marque'] as String? ?? '',
-      modele: json['modele'] as String? ?? '',
-      statut: json['statut'] as String? ?? '',
-    );
-  }
+  factory ApiVehicle.fromJson(Map<String, dynamic> json) => ApiVehicle(
+    id: _toInt(json['id']),
+    vin: json['vin'] as String?,
+    immatriculation: _toStr(json['immatriculation']),
+    marque: _toStr(json['marque']),
+    modele: _toStr(json['modele']),
+    statut: _toStr(json['statut'], fallback: 'ACTIVE'),
+  );
 
   String get displayName => '$marque $modele';
 }
+
+// ── Safe scalar parsers (TVS sends decimals as strings, ids as ints) ──
+double _toDouble(dynamic v, {double fallback = 0}) {
+  if (v is num) return v.toDouble();
+  if (v is String) return double.tryParse(v) ?? fallback;
+  return fallback;
+}
+
+int _toInt(dynamic v, {int fallback = 0}) {
+  if (v is num) return v.toInt();
+  if (v is String) return int.tryParse(v) ?? fallback;
+  return fallback;
+}
+
+String _toStr(dynamic v, {String fallback = ''}) =>
+    v == null ? fallback : v.toString();
 
 class OrderResponse {
   final String id;

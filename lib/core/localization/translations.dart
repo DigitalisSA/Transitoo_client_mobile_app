@@ -55,8 +55,8 @@ class Translations {
     'auth': {
       'phoneTitle': 'Enter your phone number',
       'phoneSubtitle':
-          '{appName} will send a one-time SMS message to verify your phone number. Carrier rates may apply.',
-      'phoneHint': '670 423 699',
+          '{appName} will send a one-time SMS message to verify your phone number.',
+      'phoneHint': '6xx xxx xxx',
       'emailTitle': 'Enter your email address',
       'emailSubtitle':
           'We will send a one-time verification code to your email address.',
@@ -84,11 +84,13 @@ class Translations {
       'setupSubtitle': 'Please provide your name and an optional profile photo',
       'title': 'Profile',
       'addPhoto': 'Add photo',
-      'firstName': 'First name',
-      'firstNameHint': 'e.g. Fotso',
+      'firstName': 'Enter your name',
+      'checkUpdates': 'Check for updates',
+      'upToDate': 'You are on the latest version',
+      'firstNameHint': 'e.g. John Doe',
       'lastName': 'Last name',
       'username': 'Username',
-      'usernameHint': 'e.g. fotso_leonce',
+      'usernameHint': 'e.g. Johndoe',
       'usernameOptional': 'Username (optional)',
       'email': 'Email',
       'phone': 'Phone',
@@ -167,7 +169,8 @@ class Translations {
       'stageDelivered': 'Delivered',
       'tapToStart': 'Tap to start your booking',
       'whereGoing': 'Where are you going?',
-      'enterLocations': 'Where do we pick up and deliver your goods?', // ← updated
+      'enterLocations':
+          'Where do we pick up and deliver your goods?', // ← updated
       'pickup': 'Pick-up point', // ← updated
       'delivery': 'Drop-off point', // ← updated
       'pickupHint': 'Where should the driver pick up your goods?', // ← updated
@@ -175,6 +178,12 @@ class Translations {
       'detectingLocation': 'Detecting location...',
       'currentLocation': 'Current Location',
       'locationError': 'Could not get location: {error}',
+      'locationPermissionDenied':
+          'Location access is off. Allow it in settings, or type your address below.',
+      'locationUnavailable':
+          'Could not get a GPS fix. Please type your address manually.',
+      'locationOutsideCameroon':
+          'Your current location is outside Cameroon. Bookings are available in Cameroon only — please type a Cameroonian address.',
       'chooseVehicle': 'Choose a vehicle',
       'selectVehicle': 'Select the best option for your cargo',
       'editRoute': 'Back',
@@ -268,9 +277,11 @@ class Translations {
       'orderCancelledSuccess': 'Order cancelled successfully',
       'failedLoadVehicles': 'Failed to load vehicles',
       'selectVehicleHint': 'Select an available vehicle above to continue',
+      'selectCategoryHint': 'Select a vehicle type above to continue',
+      'vehicleTypes': 'Vehicle types',
       'availableVehicles': 'Available vehicles',
       'swipeForMore': 'Swipe to see more',
-'vehicleTypesCount': '{count} types',
+      'vehicleTypesCount': '{count} types',
       'selected': 'Selected',
       'noVehiclesInCategory':
           'No vehicles available in this category right now.',
@@ -327,6 +338,11 @@ class Translations {
           'You can come back later — your booking details were not saved.',
       'tryAgainLater': 'Try Again Later',
       'goBackToEdit': 'Back to Booking',
+      'keepAliveTitle': 'Keep your trip running',
+      'keepAliveMessage':
+          'Your phone may close Transitoo in the background, which interrupts live trip tracking. Allow Transitoo to run without battery restrictions so your booking stays connected.',
+      'keepAliveAllow': 'Allow',
+      'keepAliveSkip': 'Not now',
     },
     'map': {
       'yourLocation': 'Your Location',
@@ -339,6 +355,54 @@ class Translations {
       'useText': 'Use "{text}"',
       'approximateToast': '"{address}" placed approximately on map',
       'apiLimitHint': 'Type location manually (API limit reached)',
+      'cameroonOnlyHint': 'Search limited to Cameroon',
+    },
+    'update': {
+      'title': 'Update available',
+      'mandatoryTitle': 'Update required',
+      'subtitle': 'A new version of {appName} is ready to install.',
+      'mandatorySubtitle':
+          'This version is no longer supported. Install the latest version to continue using Transitoo.',
+      'whatsNew': "What's new",
+      'current': 'Current',
+      'latest': 'New',
+      'later': 'Later',
+      'updateNow': 'Download update',
+      'cancel': 'Cancel',
+      'install': 'Install update',
+      'preparing': 'Opening installer…',
+      'allowButton': 'Open settings',
+      'allowHint':
+          'Android needs your permission to install updates from Transitoo. Enable "Allow from this source", then return to the app — installation continues automatically.',
+      'failed': 'Download failed. Check your connection and retry.',
+      // ── NEW: download management ──
+      'pause': 'Pause',
+      'resume': 'Resume download',
+      'paused': 'Download paused — your progress is saved.',
+      'offline':
+          'No internet connection. The download will resume automatically when you\'re back online.',
+      'incomplete': 'The download was incomplete. Please try again.',
+      'serverError':
+          'The update server returned an error ({code}). Please try again.',
+      'etaLeft': '{time} left',
+      'savedProgress': '{done} of {total} already downloaded',
+      'installFailed': 'Could not open the installer. Please try again.',
+      'notifDownloadingTitle': 'Downloading Transitoo update',
+      'notifReadyTitle': 'Update ready to install',
+      'notifReadyBody': 'Tap to open Transitoo and install version {version}.',
+      'notifFailedTitle': 'Update download paused',
+      'notifFailedBody': 'Tap to resume the download.',
+    },
+    'blocked': {
+      'title': 'Account suspended',
+      'message':
+          'Your account has been suspended by Transitoo. You cannot place or manage orders from this account or device.',
+      'reason': 'Reason',
+      'noReason': 'Contact support for more information.',
+      'checkAgain': 'Check again',
+      'offline': 'Could not reach the server. Check your connection.',
+      'support': 'Contact support',
+      'signOut': 'Sign out',
     },
     'navigation': {
       'home': 'Home',
@@ -552,12 +616,12 @@ class Translations {
     'auth': {
       'phoneTitle': 'Entrez votre numéro de téléphone',
       'phoneSubtitle':
-          '{appName} enverra un SMS unique pour vérifier votre numéro. Des frais d\'opérateur peuvent s\'appliquer.',
+          '{appName} enverra un SMS unique pour vérifier votre numéro.',
       'emailTitle': 'Entrez votre adresse e-mail',
       'emailSubtitle':
           'Nous enverrons un code de vérification unique à votre adresse e-mail.',
       'emailHint': 'nom@exemple.com',
-      'phoneHint': '670 423 699',
+      'phoneHint': '6xx xxx xxx',
       'otpTitle': 'Vérifier {countryCode} {number}',
       'otpSubtitle':
           'En attente de détection automatique d\'un SMS envoyé à votre numéro. Ou entrez le code manuellement.',
@@ -582,12 +646,14 @@ class Translations {
           'Veuillez fournir votre nom et une photo de profil optionnelle',
       'addPhoto': 'Ajouter une photo',
       'title': 'Profil',
+      'checkUpdates': 'Rechercher des mises à jour',
+      'upToDate': 'Vous avez la dernière version',
       'verifiedClientShort': 'Client vérifié',
-      'firstName': 'Prénom',
-      'firstNameHint': 'ex. Fotso',
+      'firstName': 'Entrez votre noms',
+      'firstNameHint': 'ex. John Doe',
       'lastName': 'Nom',
       'username': 'Nom d\'utilisateur',
-      'usernameHint': 'ex. fotso_leonce',
+      'usernameHint': 'ex. johndoe',
       'usernameOptional': 'Nom d\'utilisateur (optionnel)',
       'email': 'Email',
       'phone': 'Téléphone',
@@ -676,6 +742,12 @@ class Translations {
       'detectingLocation': 'Détection de la localisation...',
       'currentLocation': 'Localisation actuelle',
       'locationError': 'Impossible d\'obtenir la localisation : {error}',
+      'locationPermissionDenied':
+          'L\'accès à la localisation est désactivé. Autorisez-le dans les réglages, ou saisissez votre adresse ci-dessous.',
+      'locationUnavailable':
+          'Impossible d\'obtenir une position GPS. Veuillez saisir votre adresse manuellement.',
+      'locationOutsideCameroon':
+          'Votre position actuelle est en dehors du Cameroun. Les réservations sont disponibles uniquement au Cameroun — veuillez saisir une adresse camerounaise.',
       'chooseVehicle': 'Choisissez un véhicule',
       'selectVehicle': 'Sélectionnez la meilleure option pour votre cargo',
       'editRoute': 'Retour',
@@ -707,8 +779,10 @@ class Translations {
       'fragility0': 'Pas fragile — ne se casse pas facilement', // ← updated
       'fragility1': 'Un peu fragile — attention normale suffit', // ← updated
       'fragility2': 'Assez fragile — à manipuler avec soin', // ← updated
-      'fragility3': 'Très fragile — protection renforcée nécessaire', // ← updated
-      'fragility4': 'Extrêmement fragile — comme du verre, soin maximal', // ← updated
+      'fragility3':
+          'Très fragile — protection renforcée nécessaire', // ← updated
+      'fragility4':
+          'Extrêmement fragile — comme du verre, soin maximal', // ← updated
       'verySturdy': 'Solide', // ← updated
       'extremelyFragile': 'Fragile', // ← updated
       'fragilitySurcharge': 'Supplément fragilité',
@@ -775,9 +849,12 @@ class Translations {
       'failedLoadVehicles': 'Échec du chargement des véhicules',
       'selectVehicleHint':
           'Sélectionnez un véhicule disponible ci-dessus pour continuer',
+      'selectCategoryHint':
+          'Sélectionnez un type de véhicule ci-dessus pour continuer',
+      'vehicleTypes': 'Types de véhicules',
       'availableVehicles': 'Véhicules disponibles',
       'swipeForMore': 'Faites défiler pour voir plus',
-'vehicleTypesCount': '{count} types',
+      'vehicleTypesCount': '{count} types',
       'selected': 'Sélectionné',
       'noVehiclesInCategory':
           'Aucun véhicule disponible dans cette catégorie pour le moment.',
@@ -841,6 +918,11 @@ class Translations {
           'Vous pouvez revenir plus tard — les détails de votre réservation n\'ont pas été enregistrés.',
       'tryAgainLater': 'Réessayer plus tard',
       'goBackToEdit': 'Retour à la réservation',
+      'keepAliveTitle': 'Garder votre trajet actif',
+      'keepAliveMessage':
+          'Votre téléphone peut fermer Transitoo en arrière-plan, ce qui interrompt le suivi du trajet. Autorisez Transitoo à fonctionner sans restrictions de batterie pour garder votre réservation connectée.',
+      'keepAliveAllow': 'Autoriser',
+      'keepAliveSkip': 'Plus tard',
     },
     'map': {
       'yourLocation': 'Votre position',
@@ -855,6 +937,58 @@ class Translations {
       'approximateToast': '"{address}" placé approximativement sur la carte',
       'apiLimitHint':
           'Tapez la localisation manuellement (limite API atteinte)',
+      'cameroonOnlyHint': 'Recherche limitée au Cameroun',
+    },
+    'update': {
+      'title': 'Mise à jour disponible',
+      'mandatoryTitle': 'Mise à jour obligatoire',
+      'subtitle':
+          'Une nouvelle version de {appName} est prête à être installée.',
+      'mandatorySubtitle':
+          'Cette version n\'est plus prise en charge. Installez la dernière version pour continuer à utiliser Transitoo.',
+      'whatsNew': 'Nouveautés',
+      'current': 'Actuelle',
+      'latest': 'Nouvelle',
+      'later': 'Plus tard',
+      'updateNow': 'Télécharger la mise à jour',
+      'cancel': 'Annuler',
+      'install': 'Installer la mise à jour',
+      'preparing': 'Ouverture de l\'installateur…',
+      'allowButton': 'Ouvrir les paramètres',
+      'allowHint':
+          'Android a besoin de votre autorisation pour installer les mises à jour Transitoo. Activez « Autoriser depuis cette source », puis revenez dans l\'application — l\'installation continue automatiquement.',
+      'failed':
+          'Échec du téléchargement. Vérifiez votre connexion et réessayez.',
+      // ── NEW: download management ──
+      'pause': 'Pause',
+      'resume': 'Reprendre le téléchargement',
+      'paused': 'Téléchargement en pause — votre progression est enregistrée.',
+      'offline':
+          'Pas de connexion Internet. Le téléchargement reprendra automatiquement dès le retour du réseau.',
+      'incomplete': 'Le téléchargement était incomplet. Veuillez réessayer.',
+      'serverError':
+          'Le serveur de mise à jour a renvoyé une erreur ({code}). Veuillez réessayer.',
+      'etaLeft': '{time} restantes',
+      'savedProgress': '{done} sur {total} déjà téléchargés',
+      'installFailed':
+          'Impossible d\'ouvrir l\'installateur. Veuillez réessayer.',
+      'notifDownloadingTitle': 'Téléchargement de la mise à jour Transitoo',
+      'notifReadyTitle': 'Mise à jour prête à installer',
+      'notifReadyBody':
+          'Touchez pour ouvrir Transitoo et installer la version {version}.',
+      'notifFailedTitle': 'Téléchargement de la mise à jour en pause',
+      'notifFailedBody': 'Touchez pour reprendre le téléchargement.',
+    },
+    'blocked': {
+      'title': 'Compte suspendu',
+      'message':
+          'Votre compte a été suspendu par Transitoo. Vous ne pouvez plus passer ni gérer de commandes depuis ce compte ou cet appareil.',
+      'reason': 'Motif',
+      'noReason': 'Contactez le support pour plus d\'informations.',
+      'checkAgain': 'Vérifier à nouveau',
+      'offline': 'Impossible de joindre le serveur. Vérifiez votre connexion.',
+      'support': 'Contacter le support',
+      'signOut': 'Se déconnecter',
     },
     'navigation': {
       'home': 'Accueil',

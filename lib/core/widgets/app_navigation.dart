@@ -30,11 +30,6 @@ class NavItems {
       routeName: AppRoutes.home,
     ),
     NavItem(
-      icon: LucideIcons.message_circle,
-      labelKey: 'navigation.messages',
-      routeName: AppRoutes.messages,
-    ),
-    NavItem(
       icon: LucideIcons.car,
       labelKey: 'navigation.rental',
       routeName: AppRoutes.rental,

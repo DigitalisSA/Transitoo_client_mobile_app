@@ -22,6 +22,7 @@ import 'connectivity_service.dart';
 import 'device_service.dart';
 import 'secure_storage_service.dart';
 import 'user_service.dart';
+import 'access_control_service.dart';
 
 class NotificationSocketService {
   NotificationSocketService._();
@@ -203,6 +204,11 @@ class NotificationSocketService {
         (d) => _handleLifecycleEvent(d, 'order_cancelled'),
       )
       ..on('order:status', (d) => _handleLifecycleEvent(d, 'order_status'))
+      ..on('account:blocked', (data) {
+        print('[NotiSocket] ⛔ account:blocked received');
+        final reason = data is Map ? data['reason']?.toString() : null;
+        AccessControlService.instance.handleServerBlock(reason);
+      })
       ..onDisconnect((_) {
         _isConnected = false;
         print('[NotiSocket] ⚠ Disconnected');

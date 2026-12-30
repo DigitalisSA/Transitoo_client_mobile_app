@@ -14,6 +14,9 @@ import 'core/localization/app_localizations.dart';
 import 'core/localization/locale_provider.dart';
 import 'core/theme/app_colors.dart';
 import 'screens/splash_screen.dart';
+import 'core/navigation/app_navigator.dart';
+import 'core/services/app_update_service.dart';
+import 'core/services/access_control_service.dart';
 
 // Top-level handler — runs when app is killed or in background
 @pragma('vm:entry-point')
@@ -53,6 +56,10 @@ void main() async {
     if (state == AppLifecycleState.resumed) {
       print('[MAIN] App resumed — refreshing token immediately');
       AuthService.refreshTokenSilently();
+      AppUpdateService.instance.checkNow().then((info) {
+        if (info != null) AppUpdateService.instance.maybePrompt();
+      });
+      AccessControlService.instance.checkNow();
     }
   });
 
@@ -73,12 +80,10 @@ class TransitooDriverApp extends StatelessWidget {
         builder: (context, localeProvider, child) {
           return MaterialApp(
             title: 'Transitoo Client',
+            navigatorKey: AppNavigator.key,
             debugShowCheckedModeBanner: false,
             locale: localeProvider.locale,
-            supportedLocales: const [
-              Locale('en'),
-              Locale('fr'),
-            ],
+            supportedLocales: const [Locale('en'), Locale('fr')],
             localizationsDelegates: const [
               AppLocalizations.delegate,
               GlobalMaterialLocalizations.delegate,

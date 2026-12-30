@@ -1,15 +1,4 @@
 // lib/screens/home_screen.dart
-// Map-first home screen with bottom booking sheet.
-// FULLY LOCALIZED.
-//
-// ACTIVE-ORDER PERSISTENCE (FIXED):
-//  - The FULL booking context is persisted via ActiveOrderStorage:
-//    order (price/distance/duration/createdAt…) + places + category +
-//    vehicle + fragility + the priceAccepted flow stage.
-//  - On relaunch the EXACT step is restored (driver-searching included)
-//    with real data, then re-hydrated from the server (source of truth).
-//  - DELIVERED orders are restored too, so the client can still tap
-//    "Complete Order" after a restart.
 import 'dart:async';
 
 import 'package:latlong2/latlong.dart';
@@ -19,13 +8,15 @@ import 'package:client_app/core/services/notification_socket_service.dart';
 import 'package:client_app/core/services/websocket_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
+import '../core/services/booking_draft_storage.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/services/active_order_storage.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/user_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/utils/frame_safe_mixin.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/utils/location_utils.dart';
 import '../core/widgets/main_layout.dart';
 import '../core/widgets/map_overlay.dart';
@@ -70,6 +61,12 @@ class _HomeScreenState extends State<HomeScreen>
   /// order first appears (null → non-null transition).
   bool _resumeDriverSearch = false;
 
+  /// Pre-order step restored from the draft (consumed once by BookingSheet).
+  BookingStep? _resumeStep;
+
+  /// Latest step reported by BookingSheet — persisted with the draft.
+  BookingStep _flowStep = BookingStep.welcome;
+
   // Driver tracking state
   LatLng? _driverPosition;
   String? _driverName;
@@ -88,7 +85,7 @@ class _HomeScreenState extends State<HomeScreen>
     _loadUserData();
     _initSockets();
     _initOrderAcceptedListener();
-    _restoreActiveOrder();
+    _restoreFlow();
     _headerFadeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 400),
@@ -106,6 +103,51 @@ class _HomeScreenState extends State<HomeScreen>
         .listen((data) {
           _onOrderAccepted(data);
         });
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // FLOW RESTORE — order snapshot first, pre-order draft second.
+  // Fixes: backgrounding on the vehicle step (MIUI kills the
+  // process) cold-started back to welcome with everything lost.
+  // ═══════════════════════════════════════════════════════════
+  Future<void> _restoreFlow() async {
+    await _restoreActiveOrder();
+    if (!mounted) return;
+    if (_orderResponse != null) {
+      await BookingDraftStorage.clear(); // order snapshot supersedes draft
+      return;
+    }
+    final draft = await BookingDraftStorage.load();
+    if (draft == null || !mounted) return;
+    setState(() {
+      _pickup = draft.pickup;
+      _delivery = draft.delivery;
+      _selectedCategory = draft.category;
+      _fragilityLevel = draft.fragilityLevel;
+      _resumeStep = draft.step;
+      _flowStep = draft.step;
+    });
+    _maybeUpdateRoute();
+    _reconcileCategoryFromApi(); // re-hydrate vehicules for the availability gate
+  }
+
+  /// Single draft persistence entry point (pre-order only).
+  void _persistDraft() {
+    if (_orderResponse != null) return; // ActiveOrderStorage owns this stage
+    BookingDraftStorage.save(
+      BookingDraft(
+        pickup: _pickup,
+        delivery: _delivery,
+        category: _selectedCategory,
+        fragilityLevel: _fragilityLevel,
+        step: _flowStep,
+      ),
+    );
+  }
+
+  void _onStepChanged(BookingStep step) {
+    _flowStep = step;
+    _persistDraft();
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -540,6 +582,7 @@ class _HomeScreenState extends State<HomeScreen>
       }
     });
     _persistSnapshot();
+    _persistDraft();
     _maybeUpdateRoute();
   }
 
@@ -558,6 +601,7 @@ class _HomeScreenState extends State<HomeScreen>
       }
     });
     _persistSnapshot();
+    _persistDraft();
     _maybeUpdateRoute();
   }
 
@@ -593,6 +637,7 @@ class _HomeScreenState extends State<HomeScreen>
       }
     });
     _persistSnapshot();
+    _persistDraft();
   }
 
   void _onApiVehicleSelected(ApiVehicle? vehicle) {
@@ -603,6 +648,7 @@ class _HomeScreenState extends State<HomeScreen>
   void _onFragilitySelected(int? level) {
     setState(() => _fragilityLevel = level);
     _persistSnapshot();
+    _persistDraft();
   }
 
   void _onOrderResponse(OrderResponse? response) {
@@ -629,6 +675,12 @@ class _HomeScreenState extends State<HomeScreen>
         }
       });
       _persistSnapshot();
+      if (response != null) {
+        _resumeStep = null;
+        BookingDraftStorage.clear(); // order snapshot takes over
+      } else {
+        _persistDraft();
+      }
 
       if (response != null) {
         if (response.driverId == null && response.status != 'DRIVER_ASSIGNED') {
@@ -658,6 +710,7 @@ class _HomeScreenState extends State<HomeScreen>
         _resumeDriverSearch = false;
       });
       _persistSnapshot();
+      _maybeRequestBatteryExemption();
       Future.delayed(const Duration(seconds: 2), () {
         if (!mounted) return;
         setState(() => _isLoading = false);
@@ -686,7 +739,58 @@ class _HomeScreenState extends State<HomeScreen>
         _resumeDriverSearch = false;
       });
       ActiveOrderStorage.clear();
+      _resumeStep = null;
+      _flowStep = BookingStep.welcome;
+      BookingDraftStorage.clear();
     });
+  }
+
+    // ═══════════════════════════════════════════════════════════
+  // ONE-TIME battery-optimization exemption — asked exactly when
+  // it matters (price confirmed → live trip). This is the lever
+  // that stops MIUI/EMUI from killing the process in background.
+  // ═══════════════════════════════════════════════════════════
+  Future<void> _maybeRequestBatteryExemption() async {
+    const flagKey = 'battery_opt_prompt_shown';
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(flagKey) == true) return;
+    if (await Permission.ignoreBatteryOptimizations.isGranted) {
+      await prefs.setBool(flagKey, true);
+      return;
+    }
+    await prefs.setBool(flagKey, true); // ask ONCE, never nag
+    if (!mounted) return;
+    final l = AppLocalizations.of(context);
+    final allow = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(l.t('booking.keepAliveTitle')),
+        content: Text(l.t('booking.keepAliveMessage')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l.t('booking.keepAliveSkip')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.fleetGreen,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l.t('booking.keepAliveAllow')),
+          ),
+        ],
+      ),
+    );
+    if (allow == true) {
+      await Permission.ignoreBatteryOptimizations.request();
+    }
   }
 
   @override
@@ -745,6 +849,8 @@ class _HomeScreenState extends State<HomeScreen>
               fragilityLevel: _fragilityLevel,
               orderResponse: _orderResponse,
               resumeDriverSearch: _resumeDriverSearch, // ← NEW
+              resumeStep: _resumeStep,
+              onStepChanged: _onStepChanged,
               onPickupChanged: _onPickupChanged,
               onDeliveryChanged: _onDeliveryChanged,
               onCategorySelected: _onCategorySelected,

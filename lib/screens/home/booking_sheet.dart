@@ -1,13 +1,3 @@
-// driver tracking with polling, full-screen draggable sheet.
-//
-// NEW in this revision:
-//  - DRIVER RATING: after Complete Order, a modal asks the client to rate
-//    the driver (POST {TDS}/api/drivers/{driverId}/ratings — path id =
-//    DRIVER id, body trip_id = ORDER id). Close button skips the rating.
-//    The booking flow resets when the rating modal closes (any way).
-//  - FULL LOCALIZATION: every previously hardcoded English string now
-//    goes through AppLocalizations (see translations.dart additions).
-
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +10,7 @@ import '../../core/services/booking_api_service.dart';
 import '../../core/services/notification_socket_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/location_utils.dart';
@@ -43,6 +34,12 @@ class BookingSheet extends StatefulWidget {
   /// directly at the "Searching for driver" step (not back at pricing).
   final bool resumeDriverSearch;
 
+  /// Pre-order step restored from the persisted draft (no order yet).
+  final BookingStep? resumeStep;
+
+  /// Reports every step change so HomeScreen can persist the draft.
+  final ValueChanged<BookingStep>? onStepChanged;
+
   final ValueChanged<LocationPlace?> onPickupChanged;
   final ValueChanged<LocationPlace?> onDeliveryChanged;
   final ValueChanged<VehicleCategory?> onCategorySelected;
@@ -65,6 +62,8 @@ class BookingSheet extends StatefulWidget {
     this.fragilityLevel,
     this.orderResponse,
     this.resumeDriverSearch = false, // ← NEW
+    this.resumeStep,
+    this.onStepChanged,
     required this.onPickupChanged,
     required this.onDeliveryChanged,
     required this.onCategorySelected,
@@ -96,8 +95,21 @@ class _BookingSheetState extends State<BookingSheet>
   List<VehicleCategory> _categories = [];
   bool _categoriesLoading = false;
   String? _categoriesError;
+  // ── CATEGORY CAROUSEL (horizontal + dot indicators) ──
+  final ScrollController _categoryScrollController = ScrollController();
+  int _categoryActiveIndex = 0;
+  bool _categoryCanScrollLeft = false;
+  bool _categoryCanScrollRight = false;
+  static const double _kCategoryCardWidth = 118;
+  static const double _kCategoryCardSpacing = 10;
+  static const double _kCategoryStride =
+      _kCategoryCardWidth + _kCategoryCardSpacing;
+  static const double _kCategoryCarouselHeight = 132;
   String? _authToken;
   bool _orderLoading = false;
+
+  /// Guards the accept-price round-trip against double taps.
+  bool _confirmingPrice = false;
   bool _acceptPriceLoading = false;
   bool _termsAccepted = false;
 
@@ -245,11 +257,8 @@ class _BookingSheetState extends State<BookingSheet>
   bool _isUpdatingFromProps = false;
   int _propsHash = 0;
 
-  // ── LOCATION SEARCH MODE (keyboard-aware sheet expansion) ──
-  // While a location field is focused, the sheet expands into a
-  // near-fullscreen "search panel" so suggestions render ABOVE the
-  // keyboard (fixes: results hidden behind the keyboard / sheet).
   bool _locationSearchMode = false;
+  bool _resolvingCurrentLocation = false;
   double? _lastSheetSize;
   final FocusNode _pickupFocusNode = FocusNode();
   final FocusNode _deliveryFocusNode = FocusNode();
@@ -258,12 +267,19 @@ class _BookingSheetState extends State<BookingSheet>
   void initState() {
     super.initState();
     _syncStepFromProps();
+    // Draft restore (synchronous path): resume the exact pre-order step.
+    if (widget.orderResponse == null && widget.resumeStep != null) {
+      _uiStep = widget.resumeStep!;
+    }
     _loadAuthToken();
-    // Collapse search mode when the user drags the sheet down.
     _sheetController.addListener(_onSheetPositionChanged);
+    _categoryScrollController.addListener(_onCategoryScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _animateSheetTo(0.50);
+      _animateSheetTo(_getMinChildSize());
       _verifyOrderExists();
+      if (_uiStep == BookingStep.vehicle) {
+        _fetchCategoriesIfNeeded();
+      }
     });
   }
 
@@ -283,6 +299,8 @@ class _BookingSheetState extends State<BookingSheet>
     _historyStageSub = null;
     _sheetController.removeListener(_onSheetPositionChanged);
     _pickupFocusNode.dispose();
+    _categoryScrollController.removeListener(_onCategoryScroll);
+    _categoryScrollController.dispose();
     _deliveryFocusNode.dispose();
     super.dispose();
   }
@@ -306,6 +324,18 @@ class _BookingSheetState extends State<BookingSheet>
   @override
   void didUpdateWidget(covariant BookingSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    // Draft restored asynchronously AFTER mount → jump to it exactly once.
+    if (widget.resumeStep != null &&
+        oldWidget.resumeStep == null &&
+        widget.orderResponse == null &&
+        _uiStep == BookingStep.welcome) {
+      final step = widget.resumeStep!;
+      frameSafe(() {
+        if (!mounted) return;
+        _goToStep(step);
+      });
+    }
 
     if (_isUpdatingFromProps) return;
 
@@ -685,6 +715,9 @@ class _BookingSheetState extends State<BookingSheet>
       _deliveryWatchTimer = null;
       _cancelResendCountdown();
 
+      print('[BookingSheet] resend vehicleTypeId(category)='
+        '${widget.selectedCategory!.id}');
+
       // STEP 1 — re-create the order with the SAME data the client
       // already entered (pickup / delivery / vehicleTypeId / fragility).
       final newOrder = await BookingApiService.createOrder(
@@ -800,10 +833,6 @@ class _BookingSheetState extends State<BookingSheet>
   }
 
   // ═══════════════════════════════════════════════════════════
-  // LOCATION SEARCH MODE — the sheet becomes a near-fullscreen search
-  // panel while a location field is focused, so suggestions render
-  // ABOVE the keyboard instead of behind it.
-  // ═══════════════════════════════════════════════════════════
   void _onLocationFieldFocusChanged(bool focused) {
     // Re-evaluate AFTER the focus transition settles: chaining
     // pickup → delivery fires blur + focus within the same frame.
@@ -811,18 +840,20 @@ class _BookingSheetState extends State<BookingSheet>
       if (!mounted) return;
       final anyFocused =
           _pickupFocusNode.hasFocus || _deliveryFocusNode.hasFocus;
-      _setLocationSearchMode(anyFocused);
+      // Keep the panel open while the GPS / permission flow is running.
+      _setLocationSearchMode(anyFocused || _resolvingCurrentLocation);
     });
   }
 
   void _setLocationSearchMode(bool active) {
     if (_uiStep != BookingStep.locations) active = false;
+    // Never collapse the panel mid-resolution — the permission dialog
+    // temporarily steals focus and would otherwise close everything.
+    if (!active && _resolvingCurrentLocation) return;
     if (_locationSearchMode == active) return;
     _locationSearchMode = active;
     _lastSheetSize = null; // re-arm the drag-to-collapse detector
-
     safeSetState(() {});
-
     frameSafe(() {
       if (!mounted || !_sheetController.isAttached) return;
       _sheetController.animateTo(
@@ -1274,9 +1305,12 @@ class _BookingSheetState extends State<BookingSheet>
       });
       _locationSearchMode = false;
     }
-
     safeSetState(() => _uiStep = step);
-
+    // Persist the pre-order draft step (no-op once an order exists).
+    frameSafe(() {
+      if (!mounted) return;
+      widget.onStepChanged?.call(step);
+    });
     switch (step) {
       case BookingStep.welcome:
         _animateSheetTo(0.50);
@@ -1287,6 +1321,9 @@ class _BookingSheetState extends State<BookingSheet>
       case BookingStep.vehicle:
         _animateSheetTo(0.55);
         frameSafe(_fetchCategoriesIfNeeded);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _syncCategoryScrollMeta(scrollToSelected: true),
+        );
         break;
       case BookingStep.fragility:
         _animateSheetTo(0.50);
@@ -1343,6 +1380,9 @@ class _BookingSheetState extends State<BookingSheet>
           _categories = list;
           _categoriesLoading = false;
         });
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _syncCategoryScrollMeta(scrollToSelected: true),
+        );
       }
     } catch (e) {
       print('[BookingSheet] Error fetching categories: $e');
@@ -1361,16 +1401,21 @@ class _BookingSheetState extends State<BookingSheet>
         widget.selectedCategory == null)
       return;
 
-    // ── BUG FIX: Reset ALL driver-stage state before creating a new
-    // order. Without this, _cachedDriverStage and the sticky flags
-    // (_driverReachedPickup, _driverPickedUp, etc.) from the
-    // PREVIOUS trip bleed into the new one — so the indicator
-    // shows an advanced stage even though the new driver hasn't
-    // moved yet.
     _resetDriverStageState();
 
     setState(() => _orderLoading = true);
     try {
+      final categoryId = widget.selectedCategory!.id;
+      assert(
+        !widget.selectedCategory!.vehicules.any((v) => v.id == categoryId),
+        'vehicleTypeId equals a VEHICLE id — wrong identifier class',
+      );
+      print(
+        '[BookingSheet] createOrder vehicleTypeId(category)=$categoryId '
+        'familleId=${widget.selectedCategory!.familleId} '
+        'code=${widget.selectedCategory!.code}',
+      );
+
       final order = await BookingApiService.createOrder(
         pickupLat: widget.pickup!.latLng.latitude,
         pickupLng: widget.pickup!.latLng.longitude,
@@ -1865,10 +1910,161 @@ class _BookingSheetState extends State<BookingSheet>
   }
 
   // ═══════════════════════════════════════════════════════════
+  // CURRENT LOCATION — shared GPS flow for pickup AND drop-off.
+  // ═══════════════════════════════════════════════════════════
+
+  /// TRUE when the pickup place was produced by the "Use current location"
+  /// button: id 'current' (placeholder / fallback) or 'current_<lat>_<lng>'.
+  /// These ids are persisted by ActiveOrderStorage, so the rule also holds
+  /// after an app restart. Search selections never carry these ids.
+  bool get _pickupUsedCurrentLocation {
+    final p = widget.pickup;
+    if (p == null) return false;
+    return p.id == 'current' || p.id.startsWith('current_');
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // CURRENT LOCATION — shared GPS flow for pickup AND drop-off.
+  // FIXED: the permission dialog / GPS fix no longer kills the search
+  // panel. ONE serialized permission request (shared with the map),
+  // the panel stays open while resolving, and focus is settled at the
+  // end (chain to drop-off, close, or hand focus BACK on failure) —
+  // the client never has to tap the field a second time.
+  // ═══════════════════════════════════════════════════════════
+  Future<void> _resolveCurrentLocation({required bool isPickup}) async {
+    if (_resolvingCurrentLocation) return; // one GPS flow at a time
+    _resolvingCurrentLocation = true;
+
+    final l = AppLocalizations.of(context);
+    final previous = isPickup ? widget.pickup : widget.delivery;
+    bool placeholderEmitted = false;
+    bool failed = false;
+    String? errorMessage;
+
+    HapticFeedback.lightImpact();
+    widget.onUseCurrentLocation?.call(); // blue dot (map shares the gate)
+
+    void emit(LocationPlace? place) {
+      if (!mounted) return;
+      if (isPickup) {
+        widget.onPickupChanged(place);
+      } else {
+        widget.onDeliveryChanged(place);
+      }
+    }
+
+    try {
+      // ONE serialized permission request — the map overlay's blue-dot
+      // init awaits the SAME future, so Android shows a single dialog.
+      final granted = await LocationService.handlePermission();
+      if (!mounted) return;
+      if (!granted) {
+        failed = true;
+        errorMessage = l.t('booking.locationPermissionDenied');
+        return;
+      }
+
+      // Placeholder while the GPS fix + reverse geocode resolve.
+      emit(
+        LocationPlace(
+          id: 'current',
+          name: l.t('booking.gettingLocation'),
+          address: l.t('booking.gettingLocation'),
+          latLng: const LatLng(0, 0),
+        ),
+      );
+      placeholderEmitted = true;
+
+      final position = await LocationService.getCurrentPosition();
+      if (!mounted) return;
+      if (position == null) {
+        failed = true;
+        errorMessage = l.t('booking.locationUnavailable');
+        return;
+      }
+
+      // ── Cameroon-only service area ──
+      if (!isWithinCameroon(position.latitude, position.longitude)) {
+        failed = true;
+        errorMessage = l.t('booking.locationOutsideCameroon');
+        return;
+      }
+
+      final address = await reverseGeocode(
+        position.latitude,
+        position.longitude,
+      );
+      if (!mounted) return;
+      final displayName =
+          address != 'Current Location'
+              ? address
+              : l.t('booking.yourCurrentLocation');
+      emit(
+        LocationPlace(
+          id: 'current_${position.latitude}_${position.longitude}',
+          name: displayName,
+          address: address,
+          latLng: LatLng(position.latitude, position.longitude),
+        ),
+      );
+    } catch (e) {
+      failed = true;
+      errorMessage = l.t('booking.locationError', {'error': '$e'});
+    } finally {
+      _resolvingCurrentLocation = false;
+      if (mounted) {
+        // Never leave the fake "Getting your location…" placeholder (or a
+        // bogus fallback point) in the field — restore what was there.
+        if (failed && placeholderEmitted) emit(previous);
+        _settleLocationFocus(isPickup: isPickup, failed: failed);
+        if (errorMessage != null) {
+          safeSnackBar(
+            SnackBar(
+              content: Text(errorMessage),
+              backgroundColor: AppColors.error,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              margin: const EdgeInsets.all(16),
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  /// Focus hand-off after the GPS flow — the client never re-taps the field.
+  ///  • failure            → focus BACK on the same field (type or retry)
+  ///  • pickup + no drop-off → chain focus to the drop-off field
+  ///  • otherwise          → close the keyboard & collapse the panel
+  void _settleLocationFocus({required bool isPickup, required bool failed}) {
+    if (failed) {
+      (isPickup ? _pickupFocusNode : _deliveryFocusNode).requestFocus();
+    } else if (isPickup && widget.delivery == null) {
+      _deliveryFocusNode.requestFocus();
+    } else {
+      _pickupFocusNode.unfocus();
+      _deliveryFocusNode.unfocus();
+    }
+    // Re-evaluate the panel size after the focus transition settles.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final anyFocused =
+          _pickupFocusNode.hasFocus || _deliveryFocusNode.hasFocus;
+      _setLocationSearchMode(anyFocused);
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════
   // LOCATIONS STEP — keyboard-aware search UX:
   //  tap a field → sheet expands into a near-fullscreen search panel,
   //  suggestions render INLINE under the field (above the keyboard),
   //  pickup selection auto-focuses the delivery field.
+  //  "Use current location" is offered on BOTH fields — but on the
+  //  drop-off ONLY when the pickup did NOT use its own current-location
+  //  button (otherwise both points would be the same GPS fix).
   // ═══════════════════════════════════════════════════════════
   Widget _buildLocationsStep() {
     final l = AppLocalizations.of(context);
@@ -1903,91 +2099,17 @@ class _BookingSheetState extends State<BookingSheet>
               _deliveryFocusNode.requestFocus();
             }
           },
-          onUseCurrentLocation: () async {
-            HapticFeedback.lightImpact();
-            widget.onUseCurrentLocation?.call();
-
-            try {
-              LocationPermission permission =
-                  await Geolocator.checkPermission();
-              if (permission == LocationPermission.denied) {
-                permission = await Geolocator.requestPermission();
-                if (permission == LocationPermission.denied) {
-                  throw Exception('Location permission denied');
-                }
-              }
-              if (permission == LocationPermission.deniedForever) {
-                throw Exception('Location permission permanently denied');
-              }
-
-              widget.onPickupChanged(
-                LocationPlace(
-                  id: 'current',
-                  name: l.t('booking.gettingLocation'),
-                  address: l.t('booking.gettingLocation'),
-                  latLng: LatLng(0, 0),
-                ),
-              );
-
-              final position = await Geolocator.getCurrentPosition(
-                desiredAccuracy: LocationAccuracy.high,
-              );
-
-              final address = await reverseGeocode(
-                position.latitude,
-                position.longitude,
-                widget.googleApiKey,
-              );
-
-              final displayName =
-                  address != l.t('booking.currentLocation')
-                      ? address
-                      : l.t('booking.yourCurrentLocation');
-
-              widget.onPickupChanged(
-                LocationPlace(
-                  id: 'current_${position.latitude}_${position.longitude}',
-                  name: displayName,
-                  address: address,
-                  latLng: LatLng(position.latitude, position.longitude),
-                ),
-              );
-
-              // Auto-advance once the GPS pickup is resolved.
-              if (mounted && widget.delivery == null) {
-                _deliveryFocusNode.requestFocus();
-              }
-            } catch (e) {
-              widget.onPickupChanged(
-                LocationPlace(
-                  id: 'current',
-                  name: l.t('booking.currentLocation'),
-                  address: l.t('booking.currentLocation'),
-                  latLng: LatLng(3.8480, 11.5021),
-                ),
-              );
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l.t('booking.locationError', {'error': '$e'}),
-                    ),
-                    backgroundColor: AppColors.error,
-                    behavior: SnackBarBehavior.floating,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                );
-              }
-            }
-          },
+          onUseCurrentLocation: () => _resolveCurrentLocation(isPickup: true),
           googleApiKey: widget.googleApiKey,
         ),
-
         const SizedBox(height: 12),
 
         // ── DELIVERY ──
+        // The current-location tile appears ONLY when the pickup was not
+        // set via its own current-location button. Passing null makes
+        // LocationAutocompleteField hide the tile automatically; when the
+        // pickup is cleared or replaced by a search result, the tile
+        // returns on the next rebuild.
         LocationAutocompleteField(
           labelKey: 'booking.delivery',
           hintKey: 'booking.deliveryHint',
@@ -2004,9 +2126,12 @@ class _BookingSheetState extends State<BookingSheet>
               _deliveryFocusNode.unfocus();
             }
           },
+          onUseCurrentLocation:
+              _pickupUsedCurrentLocation
+                  ? null
+                  : () => _resolveCurrentLocation(isPickup: false),
           googleApiKey: widget.googleApiKey,
         ),
-
         const SizedBox(height: 16),
         if (widget.pickup != null && widget.delivery != null)
           _buildContinueButton(
@@ -2070,11 +2195,27 @@ class _BookingSheetState extends State<BookingSheet>
   }
 
   // ═══════════════════════════════════════════════════════════
-  // VEHICLE STEP — CATEGORIES + VEHICLES
+  // VEHICLE STEP — CATEGORY-ONLY SELECTION
+  // UPDATED:
+  //  • The "Available vehicles" list is GONE — the client picks a
+  //    vehicle TYPE and continues; the backend assigns the actual
+  //    vehicle/driver (createOrder already sends only the type id).
+  //  • The horizontal carousel is replaced by a 2-column GRID so
+  //    every category is visible at once (no hidden swipe), with a
+  //    "{count} types" header making the scope explicit.
+  //  • Continue logic, order creation, restore & persistence are
+  //    unchanged (selectedApiVehicle plumbing stays, simply null).
   // ═══════════════════════════════════════════════════════════
   Widget _buildVehicleStep() {
     final l = AppLocalizations.of(context);
     final categories = _categories;
+    final selected = widget.selectedCategory;
+    // Restored snapshots carry a lightweight category whose vehicules
+    // list is re-hydrated later — the restored apiVehicle keeps that
+    // selection valid (same availability rule as the previous flow).
+    final bool canContinue =
+        selected != null &&
+        (selected.vehicules.isNotEmpty || widget.selectedApiVehicle != null);
 
     if (_categoriesLoading) {
       return const Padding(
@@ -2158,57 +2299,87 @@ class _BookingSheetState extends State<BookingSheet>
           duration: const Duration(milliseconds: 300),
           curve: Curves.easeOutCubic,
           child:
-              widget.selectedCategory != null
-                  ? _buildCompactExpandedDetails(widget.selectedCategory!)
+              selected != null
+                  ? _buildCompactExpandedDetails(selected)
                   : const SizedBox.shrink(),
         ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 120,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            itemCount: categories.length,
-            itemBuilder: (context, index) {
-              final category = categories[index];
-              final isSelected = widget.selectedCategory?.id == category.id;
-              return _buildCompactHorizontalCard(
-                category: category,
-                isSelected: isSelected,
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  widget.onCategorySelected(isSelected ? null : category);
-                  if (!isSelected) {
-                    widget.onApiVehicleSelected(null);
-                  }
-                },
-              );
-            },
-          ),
+        const SizedBox(height: 12),
+        // ── Types header: the count chip tells the client exactly how
+        //    many categories exist — nothing hides behind a swipe.
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              l.t('booking.vehicleTypes'),
+              style: AppTypography.labelLg.copyWith(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.deepNavy.withOpacity(0.06),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                l.t('booking.vehicleTypesCount', {
+                  'count': '${categories.length}',
+                }),
+                style: AppTypography.labelMd.copyWith(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.deepNavy,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _buildCategoryCarousel(categories),
+        const SizedBox(height: 8),
+        _buildCategoryDots(categories.length),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          child:
+              _categoryCanScrollRight
+                  ? Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Center(
+                      child: Text(
+                        l.t('booking.swipeForMore'),
+                        style: AppTypography.labelMd.copyWith(
+                          fontSize: 10,
+                          color: AppColors.outline,
+                        ),
+                      ),
+                    ),
+                  )
+                  : const SizedBox.shrink(),
         ),
         const SizedBox(height: 10),
         AnimatedSize(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,
           child:
-              widget.selectedApiVehicle != null
+              canContinue
                   ? _buildContinueButton(
                     l.t('booking.continueFragility'),
                     () => _goToStep(BookingStep.fragility),
                   )
-                  : widget.selectedCategory != null
+                  : selected == null
                   ? Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 4),
+                    padding: const EdgeInsets.only(top: 4, bottom: 4),
                     child: Center(
                       child: Text(
-                        l.t('booking.selectVehicleHint'),
+                        l.t('booking.selectCategoryHint'),
+                        textAlign: TextAlign.center,
                         style: AppTypography.bodySm.copyWith(
-                          color: AppColors.navOrange,
+                          color: AppColors.outline,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
-                        textAlign: TextAlign.center,
                       ),
                     ),
                   )
@@ -2218,7 +2389,333 @@ class _BookingSheetState extends State<BookingSheet>
     );
   }
 
-  // ── Compact Expanded Details ──
+  // ═══════════════════════════════════════════════════════════
+  // CATEGORY CAROUSEL — horizontal scroll KEPT (scales to 20+
+  // types without pushing the rest of the step off-screen), now
+  // with live DOT INDICATORS (tappable → scroll to that type),
+  // edge fades + a swipe hint so hidden cards are discoverable.
+  // ═══════════════════════════════════════════════════════════
+  void _onCategoryScroll() {
+    final c = _categoryScrollController;
+    if (!c.hasClients || _categories.isEmpty) return;
+    final pos = c.position;
+    final max = pos.maxScrollExtent;
+    final offset = pos.pixels;
+    final last = _categories.length - 1;
+    var index = max <= 0 ? 0 : (offset / _kCategoryStride).round();
+    if (index < 0) index = 0;
+    if (index > last) index = last;
+    final canLeft = offset > 4;
+    final canRight = offset < max - 4;
+    if (index == _categoryActiveIndex &&
+        canLeft == _categoryCanScrollLeft &&
+        canRight == _categoryCanScrollRight) {
+      return;
+    }
+    safeSetState(() {
+      _categoryActiveIndex = index;
+      _categoryCanScrollLeft = canLeft;
+      _categoryCanScrollRight = canRight;
+    });
+  }
+
+  void _syncCategoryScrollMeta({bool scrollToSelected = false}) {
+    if (!mounted) return;
+    final c = _categoryScrollController;
+    if (!c.hasClients || _categories.isEmpty) return;
+    final max = c.position.maxScrollExtent;
+    if (scrollToSelected && widget.selectedCategory != null) {
+      final i = _categories.indexWhere(
+        (x) => x.id == widget.selectedCategory!.id,
+      );
+      if (i > 0) {
+        var target = i * _kCategoryStride;
+        if (target > max) target = max;
+        c.animateTo(
+          target,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    }
+    final offset = c.position.pixels;
+    final last = _categories.length - 1;
+    var index = max <= 0 ? 0 : (offset / _kCategoryStride).round();
+    if (index < 0) index = 0;
+    if (index > last) index = last;
+    safeSetState(() {
+      _categoryActiveIndex = index;
+      _categoryCanScrollLeft = offset > 4;
+      _categoryCanScrollRight = offset < max - 4;
+    });
+  }
+
+  void _scrollToCategory(int index) {
+    final c = _categoryScrollController;
+    if (!c.hasClients) return;
+    HapticFeedback.selectionClick();
+    var target = index * _kCategoryStride;
+    final max = c.position.maxScrollExtent;
+    if (target > max) target = max;
+    if (target < 0) target = 0;
+    c.animateTo(
+      target,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Widget _buildCategoryCarousel(List<VehicleCategory> categories) {
+    return SizedBox(
+      height: _kCategoryCarouselHeight,
+      child: Stack(
+        children: [
+          ListView.builder(
+            controller: _categoryScrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            itemCount: categories.length,
+            itemBuilder: (context, index) {
+              final category = categories[index];
+              final isSelected = widget.selectedCategory?.id == category.id;
+              return _buildCategoryCard(
+                category: category,
+                isSelected: isSelected,
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  widget.onCategorySelected(isSelected ? null : category);
+                  // Keep the parent contract intact (clears the plate
+                  // badge upstream, exactly like the previous flow).
+                  if (!isSelected) {
+                    widget.onApiVehicleSelected(null);
+                  }
+                },
+              );
+            },
+          ),
+          if (_categoryCanScrollLeft)
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              child: _categoryEdgeFade(left: true),
+            ),
+          if (_categoryCanScrollRight)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              child: _categoryEdgeFade(left: false),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _categoryEdgeFade({required bool left}) {
+    return IgnorePointer(
+      child: Container(
+        width: 26,
+        alignment: left ? Alignment.centerLeft : Alignment.centerRight,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: left ? Alignment.centerLeft : Alignment.centerRight,
+            end: left ? Alignment.centerRight : Alignment.centerLeft,
+            colors: [
+              AppColors.surfaceContainerLowest,
+              AppColors.surfaceContainerLowest.withOpacity(0.0),
+            ],
+          ),
+        ),
+        child: Icon(
+          left ? LucideIcons.chevron_left : LucideIcons.chevron_right,
+          size: 14,
+          color: AppColors.outline,
+        ),
+      ),
+    );
+  }
+
+  // ── One category card: icon, name (2 lines), code • capacity,
+  // base fare, check badge. Zero-vehicle types keep the availability
+  // rule: selectable, dimmed + "Busy", Continue stays hidden.
+  Widget _buildCategoryCard({
+    required VehicleCategory category,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    final l = AppLocalizations.of(context);
+    final bool unavailable = category.vehicules.isEmpty && !isSelected;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeInOut,
+        width: _kCategoryCardWidth,
+        margin: const EdgeInsets.only(right: _kCategoryCardSpacing),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color:
+              isSelected
+                  ? AppColors.fleetGreen.withOpacity(0.08)
+                  : AppColors.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color:
+                isSelected
+                    ? AppColors.fleetGreen
+                    : AppColors.outlineVariant.withOpacity(0.25),
+            width: isSelected ? 2 : 1,
+          ),
+          boxShadow:
+              isSelected
+                  ? [
+                    BoxShadow(
+                      color: AppColors.fleetGreen.withOpacity(0.12),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                  : [
+                    BoxShadow(
+                      color: AppColors.primary.withOpacity(0.02),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+        ),
+        child: Opacity(
+          opacity: unavailable ? 0.55 : 1,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _buildCategoryIcon(
+                    category,
+                    size: 38,
+                    iconSize: 19,
+                    fallbackColor: AppColors.deepNavy,
+                    backgroundColor:
+                        isSelected
+                            ? AppColors.fleetGreen.withOpacity(0.12)
+                            : AppColors.surfaceContainerHigh,
+                    borderRadius: 10,
+                  ),
+                  const Spacer(),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: isSelected ? 18 : 0,
+                    height: isSelected ? 18 : 0,
+                    decoration: const BoxDecoration(
+                      color: AppColors.fleetGreen,
+                      shape: BoxShape.circle,
+                    ),
+                    child:
+                        isSelected
+                            ? const Icon(
+                              LucideIcons.check,
+                              color: Colors.white,
+                              size: 11,
+                            )
+                            : null,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              Text(
+                category.nom,
+                style: AppTypography.labelLg.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  height: 1.2,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${category.code} • ${category.capacityDisplay}',
+                style: AppTypography.labelMd.copyWith(
+                  fontSize: 9,
+                  color: AppColors.onSurfaceVariant,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const Spacer(),
+             
+              if (unavailable) ...[
+                const SizedBox(height: 3),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.navOrange.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    l.t('common.busy'),
+                    style: AppTypography.labelMd.copyWith(
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.navOrange,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── DOT INDICATORS — one dot per type, active dot elongates.
+  // Tappable: jumps the carousel straight to that type (no hunting
+  // through 20 cards). Compacts automatically past 12 types.
+  Widget _buildCategoryDots(int count) {
+    if (count <= 1) return const SizedBox.shrink();
+    final compact = count > 12;
+    final dot = compact ? 4.0 : 6.0;
+    final activeW = compact ? 12.0 : 18.0;
+    final gap = compact ? 3.0 : 5.0;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(count, (i) {
+        final active = i == _categoryActiveIndex;
+        return GestureDetector(
+          onTap: () => _scrollToCategory(i),
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: gap / 2, vertical: 6),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+              width: active ? activeW : dot,
+              height: dot,
+              decoration: BoxDecoration(
+                color:
+                    active
+                        ? AppColors.fleetGreen
+                        : AppColors.outlineVariant.withOpacity(0.7),
+                borderRadius: BorderRadius.circular(dot),
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  // ── Compact Expanded Details — category confirmation card.
+  // UPDATED: the "Available vehicles" horizontal list is REMOVED.
+  // The client selects the TYPE only; the backend assigns the actual
+  // vehicle. The zero-vehicle warning (availability guard) is kept.
   Widget _buildCompactExpandedDetails(VehicleCategory category) {
     final l = AppLocalizations.of(context);
     return Container(
@@ -2309,95 +2806,6 @@ class _BookingSheetState extends State<BookingSheet>
               fontSize: 12,
             ),
           ),
-          if (category.vehicules.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              l.t('booking.availableVehicles'),
-              style: AppTypography.labelMd.copyWith(
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
-              ),
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 70,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                itemCount: category.vehicules.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final v = category.vehicules[index];
-                  final isSelected = widget.selectedApiVehicle?.id == v.id;
-                  return GestureDetector(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      widget.onApiVehicleSelected(isSelected ? null : v);
-                    },
-                    child: Container(
-                      width: 140,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color:
-                            isSelected
-                                ? AppColors.fleetGreen.withOpacity(0.08)
-                                : AppColors.surfaceContainerLowest,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color:
-                              isSelected
-                                  ? AppColors.fleetGreen
-                                  : AppColors.outlineVariant.withOpacity(0.3),
-                          width: isSelected ? 2 : 1,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            v.displayName,
-                            style: AppTypography.labelMd.copyWith(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            v.immatriculation,
-                            style: AppTypography.bodySm.copyWith(
-                              fontSize: 9,
-                              color: AppColors.onSurfaceVariant,
-                            ),
-                          ),
-                          if (isSelected)
-                            Row(
-                              children: [
-                                const Icon(
-                                  LucideIcons.check,
-                                  size: 10,
-                                  color: AppColors.fleetGreen,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  l.t('booking.selected'),
-                                  style: AppTypography.labelMd.copyWith(
-                                    fontSize: 9,
-                                    color: AppColors.fleetGreen,
-                                  ),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
           if (category.vehicules.isEmpty) ...[
             const SizedBox(height: 10),
             Container(
@@ -2435,112 +2843,9 @@ class _BookingSheetState extends State<BookingSheet>
     );
   }
 
-  // ── Compact Horizontal Category Card ──
-  Widget _buildCompactHorizontalCard({
-    required VehicleCategory category,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeInOut,
-        width: 96,
-        margin: const EdgeInsets.only(right: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        decoration: BoxDecoration(
-          color:
-              isSelected
-                  ? AppColors.fleetGreen.withOpacity(0.08)
-                  : AppColors.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color:
-                isSelected
-                    ? AppColors.fleetGreen
-                    : AppColors.outlineVariant.withOpacity(0.25),
-            width: isSelected ? 2 : 1,
-          ),
-          boxShadow:
-              isSelected
-                  ? [
-                    BoxShadow(
-                      color: AppColors.fleetGreen.withOpacity(0.12),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                  : [
-                    BoxShadow(
-                      color: AppColors.primary.withOpacity(0.02),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildCategoryIcon(
-              category,
-              size: 36,
-              iconSize: 18,
-              fallbackColor: AppColors.deepNavy,
-              backgroundColor:
-                  isSelected
-                      ? AppColors.fleetGreen.withOpacity(0.12)
-                      : AppColors.surfaceContainerHigh,
-              borderRadius: 10,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              category.nom,
-              style: AppTypography.labelLg.copyWith(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-              ),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 1),
-            Text(
-              category.code,
-              style: AppTypography.labelMd.copyWith(
-                fontSize: 9,
-                color: AppColors.onSurfaceVariant,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 2),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              width: isSelected ? 16 : 0,
-              height: isSelected ? 16 : 0,
-              decoration: const BoxDecoration(
-                color: AppColors.fleetGreen,
-                shape: BoxShape.circle,
-              ),
-              child:
-                  isSelected
-                      ? const Icon(
-                        LucideIcons.check,
-                        color: Colors.white,
-                        size: 10,
-                      )
-                      : null,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   // ── Compact Route Summary ──
   Widget _buildCompactRouteSummary() {
+    final l = AppLocalizations.of(context);
     final distance =
         widget.pickup != null && widget.delivery != null
             ? calculateDistanceKm(
@@ -2593,7 +2898,7 @@ class _BookingSheetState extends State<BookingSheet>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  widget.pickup?.name ?? 'Pickup',
+                  widget.pickup?.name ?? l.t('booking.pickup'),
                   style: AppTypography.labelLg.copyWith(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -2608,7 +2913,7 @@ class _BookingSheetState extends State<BookingSheet>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  widget.delivery?.name ?? 'Delivery',
+                  widget.delivery?.name ?? l.t('booking.delivery'),
                   style: AppTypography.labelLg.copyWith(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -4459,7 +4764,7 @@ class _BookingSheetState extends State<BookingSheet>
     return null;
   }
 
-   /// Maps a notification to a driver stage 0..4 (-1 = not stage-relevant).
+  /// Maps a notification to a driver stage 0..4 (-1 = not stage-relevant).
   /// ★ Three layers, most reliable first:
   ///   1. Explicit `metadata.stage` hint sent by the driver app
   ///      (deterministic, language-proof — see driver Edit D1/D2).
@@ -4474,14 +4779,16 @@ class _BookingSheetState extends State<BookingSheet>
     final message = (notification['message'] ?? '').toString().toLowerCase();
 
     final metadata = notification['metadata'];
-    final metaEvent = (metadata is Map ? (metadata['event'] ?? '') : '')
-        .toString()
-        .toLowerCase();
-    final templateName = (notification['templateName'] ??
-            (metadata is Map ? metadata['templateName'] : '') ??
-            '')
-        .toString()
-        .toLowerCase();
+    final metaEvent =
+        (metadata is Map ? (metadata['event'] ?? '') : '')
+            .toString()
+            .toLowerCase();
+    final templateName =
+        (notification['templateName'] ??
+                (metadata is Map ? metadata['templateName'] : '') ??
+                '')
+            .toString()
+            .toLowerCase();
 
     // ── 1) Explicit stage hint from the driver app ──
     final stageRaw = metadata is Map ? metadata['stage'] : null;

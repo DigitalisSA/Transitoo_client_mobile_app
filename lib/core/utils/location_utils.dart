@@ -1,15 +1,4 @@
 // lib/core/utils/location_utils.dart
-// Free location stack — OpenStreetMap:
-//  - Nominatim  → reverse geocoding + search/autocomplete
-//  - OSRM       → road-following routes (see route_service.dart)
-// Google Maps dependencies fully removed. LatLng now comes from latlong2.
-//
-// PRODUCTION NOTES (Nominatim public server):
-//  - Max 1 request/second, and a User-Agent identifying the app is REQUIRED
-//    (requests with the default Dart UA get blocked). Update [_userAgent].
-//  - Search is debounced (600 ms) in the autocomplete widget.
-//  - For heavy traffic, self-host Nominatim or use a commercial geocoder and
-//    change [_nominatimBaseUrl] only.
 
 import 'dart:convert';
 import 'dart:math';
@@ -25,6 +14,30 @@ const String _userAgent =
     'TransitooClient/1.0 (Android; contact: support@digitalissa.com)';
 
 const Duration _geocodeTimeout = Duration(seconds: 10);
+
+// ═══════════════════════════════════════════════════════════
+// CAMEROON-ONLY SCOPE — bookings are available in Cameroon only.
+// Every search is hard-filtered server-side (countrycodes + bounded
+// viewbox) AND client-side (bounds check) so no foreign place can
+// ever land in the pickup / drop-off fields.
+// ═══════════════════════════════════════════════════════════
+const String _kCountryCodes = 'cm';
+const double _kCameroonMinLat = 1.65;
+const double _kCameroonMaxLat = 13.10;
+const double _kCameroonMinLng = 8.48;
+const double _kCameroonMaxLng = 16.20;
+
+/// Default centre for manual / approximate placement (Yaoundé, Cameroon).
+const LatLng kCameroonCenter = LatLng(3.8480, 11.5021);
+
+/// True when [lat]/[lng] fall inside Cameroon's bounding box.
+bool isWithinCameroon(double lat, double lng) {
+  if (!lat.isFinite || !lng.isFinite) return false;
+  return lat >= _kCameroonMinLat &&
+      lat <= _kCameroonMaxLat &&
+      lng >= _kCameroonMinLng &&
+      lng <= _kCameroonMaxLng;
+}
 
 class LocationPlace {
   final String id;
@@ -153,6 +166,11 @@ Future<List<LocationPlace>> searchPlaces(
         'limit': '$limit',
         'addressdetails': '1',
         'accept-language': language,
+        // ── Cameroon-only (hard server-side filter) ──
+        'countrycodes': _kCountryCodes,
+        'viewbox':
+            '$_kCameroonMinLng,$_kCameroonMaxLat,$_kCameroonMaxLng,$_kCameroonMinLat',
+        'bounded': '1',
       },
     );
 
@@ -172,6 +190,7 @@ Future<List<LocationPlace>> searchPlaces(
           final lat = double.tryParse(item['lat']?.toString() ?? '');
           final lng = double.tryParse(item['lon']?.toString() ?? '');
           if (lat == null || lng == null || !_isValidCoord(lat, lng)) continue;
+          if (!isWithinCameroon(lat, lng)) continue;
 
           final displayName = item['display_name']?.toString() ?? '';
           final name = item['name']?.toString();
